@@ -153,13 +153,14 @@ fn pressure_icon(p: Pressure) -> Image<'static> {
 }
 
 /// Занятая память одним числом в ГБ, без единицы — для заголовка значка.
-/// Стиль числа как в [`fmt::bytes`] ядра (запятая, один знак, «,0» отбрасывается): «19,6».
+/// Фиксированная ширина: две цифры до запятой и одна после («21,0», «09,0», «19,6»);
+/// от 100 ГБ — три цифры («107,0», без обрезки). Округление — к ближайшей десятой.
 fn gb_label(bytes: u64) -> String {
     let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let tenths = (gb * 10.0).round().max(0.0) as u64;
     let whole = tenths / 10;
     let frac = tenths % 10;
-    if frac == 0 { whole.to_string() } else { format!("{whole},{frac}") }
+    format!("{whole:02},{frac}")
 }
 
 /// Пересчитать видимое на значке. `d = None` — изменилось только состояние сторожа.
@@ -608,9 +609,12 @@ mod tests {
     }
 
     #[test]
-    fn gb_label_matches_core_number_style() {
-        assert_eq!(gb_label(0), "0");
-        assert_eq!(gb_label(21_474_836_480), "20"); // 20 ГБ — «,0» отбрасывается
+    fn gb_label_is_fixed_width() {
+        assert_eq!(gb_label(0), "00,0");
+        assert_eq!(gb_label(9 * 1024 * 1024 * 1024), "09,0"); // 9 ГБ — ведущий ноль
+        assert_eq!(gb_label(21 * 1024 * 1024 * 1024), "21,0");
+        assert_eq!(gb_label((19.96 * 1024.0 * 1024.0 * 1024.0) as u64), "20,0"); // округляется к ближайшей десятой
         assert_eq!(gb_label(21_045_339_750), "19,6"); // ~19,6 ГБ
+        assert_eq!(gb_label(107 * 1024 * 1024 * 1024), "107,0"); // от 100 — три цифры, без обрезки
     }
 }
