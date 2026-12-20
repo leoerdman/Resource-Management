@@ -3056,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "rmon-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rmon-core",
  "serde",
@@ -3069,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "rmon-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rmon-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "regex-lite",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "rmon-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "rmcp",
