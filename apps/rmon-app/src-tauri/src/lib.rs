@@ -122,11 +122,10 @@ fn on_guard_event(app: &AppHandle, ev: &GuardEvent) {
     }
 }
 
-/// Цвета иконки: три зоны дуги-спидометра и стрелка (дизайн-токены полосы C).
+/// Цвета иконки: три зоны дуги-спидометра и точка давления (дизайн-токены полосы C).
 const ICON_GREEN: (u8, u8, u8) = (0x2B, 0xC4, 0x6B);
 const ICON_YELLOW: (u8, u8, u8) = (0xFF, 0xC4, 0x00);
 const ICON_RED: (u8, u8, u8) = (0xEE, 0x44, 0x44);
-const ICON_WHITE: (u8, u8, u8) = (0xF0, 0xF2, 0xF5);
 
 fn pressure_color(p: Pressure) -> (u8, u8, u8) {
     match p {
@@ -136,90 +135,31 @@ fn pressure_color(p: Pressure) -> (u8, u8, u8) {
     }
 }
 
-/// Значок строки меню: дуга-спидометр 180° со стрелкой, прозрачный фон.
-/// Один глиф на оба режима — `arc`/`needle` задают template-чернила или цвет давления.
-fn tray_glyph(n: u32, arc: (u8, u8, u8), needle: (u8, u8, u8)) -> Image<'static> {
-    let nf = n as f32;
-    let cx = 0.5 * nf;
-    let cy = 0.6848 * nf;
-    let rm = 0.3716 * nf;
-    let half = 0.04085 * nf;
-    let ri = rm - half;
-    let ro = rm + half;
-    let cap = half;
-    let ang = 52.5f32.to_radians();
-    let nw = 0.015625 * nf;
-    let tip_r = rm - nw;
-    let tip = (cx + tip_r * ang.cos(), cy - tip_r * ang.sin());
-    let p180 = (cx - rm, cy);
-    let p0 = (cx + rm, cy);
-
-    const SS: u32 = 4;
+/// Кружок давления в строке меню, 36×36 RGBA со сглаженным краем, цвет — токен давления.
+fn pressure_icon(p: Pressure) -> Image<'static> {
+    let (r, g, b) = pressure_color(p);
+    let n = 36u32;
+    let c = (n as f32 - 1.0) / 2.0;
+    let rad = n as f32 * 0.36;
     let mut px = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
-            let mut arc_cov = 0u32;
-            let mut needle_cov = 0u32;
-            for sy in 0..SS {
-                for sx in 0..SS {
-                    let qx = x as f32 + (sx as f32 + 0.5) / SS as f32;
-                    let qy = y as f32 + (sy as f32 + 0.5) / SS as f32;
-                    if seg_dist(qx, qy, cx, cy, tip.0, tip.1) <= nw {
-                        needle_cov += 1;
-                        continue;
-                    }
-                    let dx = qx - cx;
-                    let dy = qy - cy;
-                    let r = (dx * dx + dy * dy).sqrt();
-                    let in_band = qy <= cy && ri <= r && r <= ro;
-                    let in_cap = dist(qx - p180.0, qy - p180.1) <= cap || dist(qx - p0.0, qy - p0.1) <= cap;
-                    if in_band || in_cap {
-                        arc_cov += 1;
-                    }
-                }
-            }
-            let (r, g, b, a) = if needle_cov > 0 {
-                (needle.0, needle.1, needle.2, needle_cov * 255 / (SS * SS))
-            } else if arc_cov > 0 {
-                (arc.0, arc.1, arc.2, arc_cov * 255 / (SS * SS))
-            } else {
-                (0, 0, 0, 0)
-            };
-            px.extend_from_slice(&[r, g, b, a as u8]);
+            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
+            let a = (rad + 0.5 - d).clamp(0.0, 1.0);
+            px.extend_from_slice(&[r, g, b, (a * 255.0) as u8]);
         }
     }
     Image::new_owned(px, n, n)
 }
 
-/// Template-версия (чёрное на прозрачном): систему красит сама, `icon_as_template`.
-fn tray_template() -> Image<'static> {
-    tray_glyph(44, (0, 0, 0), (0, 0, 0))
-}
-
-/// Цветная версия: дуга в цвет текущего давления, стрелка белая.
-fn tray_pressure(p: Pressure) -> Image<'static> {
-    tray_glyph(44, pressure_color(p), ICON_WHITE)
-}
-
-fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let wx = px - ax;
-    let wy = py - ay;
-    let c1 = vx * wx + vy * wy;
-    if c1 <= 0.0 {
-        return dist(px - ax, py - ay);
-    }
-    let c2 = vx * vx + vy * vy;
-    if c2 <= c1 {
-        return dist(px - bx, py - by);
-    }
-    let t = c1 / c2;
-    dist(px - (ax + t * vx), py - (ay + t * vy))
-}
-
-fn dist(dx: f32, dy: f32) -> f32 {
-    (dx * dx + dy * dy).sqrt()
+/// Занятая память одним числом в ГБ, без единицы — для заголовка значка.
+/// Стиль числа как в [`fmt::bytes`] ядра (запятая, один знак, «,0» отбрасывается): «19,6».
+fn gb_label(bytes: u64) -> String {
+    let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let tenths = (gb * 10.0).round().max(0.0) as u64;
+    let whole = tenths / 10;
+    let frac = tenths % 10;
+    if frac == 0 { whole.to_string() } else { format!("{whole},{frac}") }
 }
 
 /// Пересчитать видимое на значке. `d = None` — изменилось только состояние сторожа.
@@ -230,7 +170,7 @@ fn update_tray(app: &AppHandle, state: &AppState, d: Option<&Dashboard>) {
     if let Some(d) = d {
         let used = fmt::bytes(d.system.used);
         next.pressure = Some(d.system.pressure);
-        next.title = cfg.app.tray_title.then(|| used.clone());
+        next.title = cfg.app.tray_title.then(|| gb_label(d.system.used));
         next.tooltip = format!(
             "Давление {} · занято {} · своп {}",
             d.system.pressure.as_str(),
@@ -257,7 +197,7 @@ fn update_tray(app: &AppHandle, state: &AppState, d: Option<&Dashboard>) {
     if cur.pressure != next.pressure
         && let Some(p) = next.pressure
     {
-        let _ = tray.set_icon_with_as_template(Some(tray_pressure(p)), false);
+        let _ = tray.set_icon(Some(pressure_icon(p)));
     }
     if cur.title != next.title {
         #[cfg(target_os = "macos")]
@@ -565,8 +505,7 @@ pub fn run() {
             eprintln!("rmon: старт Resource Monitor {}", app.package_info().version);
             let handle = app.handle().clone();
             TrayIconBuilder::with_id("main")
-                .icon(tray_template())
-                .icon_as_template(true)
+                .icon(pressure_icon(Pressure::Normal))
                 .tooltip("Resource Monitor")
                 .menu(&build_menu(&handle, &TrayView::default())?)
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
@@ -639,27 +578,25 @@ mod tests {
     }
 
     #[test]
-    fn tray_template_is_monochrome_with_transparent_corners() {
-        let img = tray_template();
-        assert_eq!((img.width(), img.height()), (44, 44));
-        for (x, y) in [(0, 0), (43, 0), (0, 43), (43, 43)] {
+    fn pressure_icon_colors_by_pressure_with_transparent_corners() {
+        assert_eq!(pressure_color(Pressure::Normal), ICON_GREEN);
+        assert_eq!(pressure_color(Pressure::Warning), ICON_YELLOW);
+        assert_eq!(pressure_color(Pressure::Critical), ICON_RED);
+
+        let img = pressure_icon(Pressure::Critical);
+        assert_eq!((img.width(), img.height()), (36, 36));
+        for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
             assert_eq!(pixel(&img, x, y).3, 0, "угол ({x},{y}) должен быть прозрачным");
         }
-        let arc = pixel(&img, 6, 30);
-        assert_eq!((arc.0, arc.1, arc.2), (0, 0, 0));
-        assert!(arc.3 > 0, "дуга должна быть нарисована");
-        let needle = pixel(&img, 28, 22);
-        assert_eq!((needle.0, needle.1, needle.2), (0, 0, 0));
-        assert!(needle.3 > 0, "стрелка должна быть нарисована");
+        let center = pixel(&img, 18, 18);
+        assert_eq!((center.0, center.1, center.2), ICON_RED);
+        assert!(center.3 > 0, "кружок должен быть нарисован");
     }
 
     #[test]
-    fn tray_pressure_colors_arc_by_pressure_with_white_needle() {
-        let img = tray_pressure(Pressure::Critical);
-        let arc = pixel(&img, 6, 30);
-        assert_eq!((arc.0, arc.1, arc.2), ICON_RED);
-        let needle = pixel(&img, 28, 22);
-        assert_eq!((needle.0, needle.1, needle.2), ICON_WHITE);
-        assert!(needle.3 > 0);
+    fn gb_label_matches_core_number_style() {
+        assert_eq!(gb_label(0), "0");
+        assert_eq!(gb_label(21_474_836_480), "20"); // 20 ГБ — «,0» отбрасывается
+        assert_eq!(gb_label(21_045_339_750), "19,6"); // ~19,6 ГБ
     }
 }
