@@ -187,7 +187,9 @@ fn chart(r: &HistoryReport) -> String {
     let grid = (0..=4).map(|i| {
         let gy = h * i as f64 / 4.0;
         let label = fmt::bytes((max as f64 * (4 - i) as f64 / 4.0) as u64);
-        format!("<line x1=\"0\" x2=\"{w:.0}\" y1=\"{gy:.1}\" y2=\"{gy:.1}\" class=\"grid\" stroke=\"var(--line)\" stroke-width=\"1\"/><text x=\"6\" y=\"{:.1}\" class=\"dim\" font-size=\"12\">{label}</text>", gy + 14.0)
+        // Подпись над линией, но внутри viewBox: нижняя (0) не должна выпасть за край.
+        let ly = (gy - 4.0).max(14.0);
+        format!("<line x1=\"0\" x2=\"{w:.0}\" y1=\"{gy:.1}\" y2=\"{gy:.1}\" stroke=\"var(--line)\" stroke-width=\"1\"/><text x=\"6\" y=\"{ly:.1}\" class=\"dim\" font-size=\"12\">{label}</text>")
     }).collect::<String>();
     let svg = format!(
         "<svg viewBox=\"0 0 {w:.0} {h:.0}\" preserveAspectRatio=\"xMidYMid meet\" role=\"img\">\
