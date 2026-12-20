@@ -457,6 +457,13 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
             ago(p.peak_ts)
         );
     }
+    println!("\n{}", paint.bold("События жизни тяжёлых процессов"));
+    if r.events.is_empty() {
+        println!("  {}", paint.dim("нет — тяжёлые процессы не появлялись и не исчезали"));
+    }
+    for e in r.events.iter().rev().take(30) {
+        println!("  {}  {}", ago(e.ts), e.text);
+    }
     Ok(())
 }
 

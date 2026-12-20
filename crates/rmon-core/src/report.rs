@@ -36,6 +36,7 @@ pub fn html_report(hours: u32) -> String {
     out.push_str(&summary(&report, &gb_groups, &jetsam, &kills));
     out.push_str(&chart(&report));
     out.push_str(&episodes(&report));
+    out.push_str(&events_section(&report.events));
     out.push_str(&rankings(&gb_groups, &gb_procs));
     out.push_str(&kills_section(&kills));
     out.push_str(&guard_journal(&journal));
@@ -258,6 +259,21 @@ fn episodes(r: &HistoryReport) -> String {
     }
     format!(
         "<section><h2>Эпизоды давления</h2><table><thead><tr><th>Начало</th><th>Длительность</th><th>Давление</th><th>Зона</th><th class=\"num\">Пик занято</th><th class=\"num\">Пик свопа</th><th class=\"num\">Мин. доступно</th><th>Топ-процесс</th></tr></thead><tbody>{rows}</tbody></table></section>"
+    )
+}
+
+// ───────────────────────── события жизни процессов ─────────────────────────
+
+fn events_section(events: &[crate::timeline::HistoryEvent]) -> String {
+    if events.is_empty() {
+        return "<section><h2>События жизни тяжёлых процессов</h2><p class=\"dim\">Тяжёлые процессы не появлялись и не исчезали.</p></section>".to_string();
+    }
+    let mut rows = String::new();
+    for e in events.iter().rev().take(50) {
+        rows.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", fmt_ts(e.ts), esc(&e.text)));
+    }
+    format!(
+        "<section><h2>События жизни тяжёлых процессов</h2><table><thead><tr><th>Когда</th><th>Событие</th></tr></thead><tbody>{rows}</tbody></table></section>"
     )
 }
 

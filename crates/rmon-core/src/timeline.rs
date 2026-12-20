@@ -96,6 +96,9 @@ struct TopOut {
     cwd: Option<String>,
     #[serde(rename = "cm")]
     cmd: String,
+    /// Рост памяти между записями ленты, байт (`null` — первое появление).
+    #[serde(rename = "gr", skip_serializing_if = "Option::is_none")]
+    growth: Option<i64>,
 }
 
 /// Счётчики VM короткими ключами — [`VmCounters`] экспортируется в TS и свой вид не меняет.
@@ -158,6 +161,9 @@ struct RecordOut<'a> {
     suspects: Vec<SuspectOut<'a>>,
     #[serde(rename = "gd")]
     guard: Option<GuardOut>,
+    /// События жизни тяжёлых процессов: «появился …», «исчез …».
+    #[serde(rename = "ev", skip_serializing_if = "Vec::is_empty")]
+    events: Vec<String>,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -175,6 +181,15 @@ fn round1(v: f32) -> f32 {
     (v * 10.0).round() / 10.0
 }
 
+/// Дополнения записи ленты: рост памяти процессов и события жизни тяжёлых.
+#[derive(Default)]
+pub struct RecordExtras {
+    /// Рост памяти между записями по личности процесса, байт (`None` не пишется).
+    pub growths: HashMap<(i32, u64), i64>,
+    /// «появился …», «исчез …».
+    pub events: Vec<String>,
+}
+
 /// Собрать строку ленты состояния из сводки и снимка.
 ///
 /// `top` — уже отсортированные по памяти процессы (не больше [`TOP_RECORD`]),
@@ -186,6 +201,7 @@ pub fn encode_record(
     cwds: &HashMap<(i32, u64), Option<String>>,
     host: HostStats,
     guard: Option<&crate::guard::runner::GuardBrief>,
+    extras: &RecordExtras,
 ) -> String {
     let m = &d.system;
     let by_pid: HashMap<i32, &ProcessInfo> = snap.processes.iter().map(|p| (p.pid, p)).collect();
@@ -209,6 +225,7 @@ pub fn encode_record(
                 threads: p.threads,
                 cwd,
                 cmd: clip(&short_cmd(p), 160),
+                growth: extras.growths.get(&(p.pid, p.started_at)).copied(),
             }
         })
         .collect();
@@ -260,6 +277,7 @@ pub fn encode_record(
         groups,
         suspects,
         guard,
+        events: extras.events.clone(),
     };
     serde_json::to_string(&record).unwrap_or_else(|_| "{}".to_string())
 }
@@ -292,6 +310,19 @@ pub struct HistoryReport {
     pub processes: Vec<HistoryProcess>,
     /// Самые тяжёлые моменты периода.
     pub peaks: Vec<HistoryPeak>,
+    /// События жизни тяжёлых процессов: «появился …», «исчез …».
+    pub events: Vec<HistoryEvent>,
+}
+
+/// Событие жизни тяжёлого процесса в ленте.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HistoryEvent {
+    /// Время, unix-секунды.
+    #[ts(type = "number")]
+    pub ts: u64,
+    /// Одна строка по-русски.
+    pub text: String,
 }
 
 /// Точка графика за период.
@@ -477,6 +508,8 @@ struct RawRecord {
     groups: Vec<RawGroup>,
     #[serde(default, rename = "gd", alias = "guard")]
     guard: Option<RawGuard>,
+    #[serde(default, rename = "ev")]
+    events: Vec<String>,
 }
 
 fn default_available() -> u8 {
@@ -571,6 +604,7 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
         groups: Vec::new(),
         processes: Vec::new(),
         peaks: Vec::new(),
+        events: Vec::new(),
     };
     let Ok(file) = std::fs::File::open(path) else {
         return report;
@@ -600,6 +634,9 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
             continue;
         }
         report.records += 1;
+        for ev in &rec.events {
+            report.events.push(HistoryEvent { ts: rec.ts, text: ev.clone() });
+        }
         let zone = rec.guard.as_ref().and_then(|g| g.zone.as_deref()).filter(|z| *z != "green").map(str::to_string);
         let zone_r = zone_rank(zone.as_deref());
         let top0 = rec.top.first();

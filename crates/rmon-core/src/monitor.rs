@@ -217,6 +217,10 @@ pub struct Monitor {
     policies: HashMap<(i32, u64), (u64, KillPolicy)>,
     /// Пороги — общие с ручкой, чтобы менять их на лету из настроек.
     thresholds: Arc<RwLock<Thresholds>>,
+    /// Память процесса в прошлой записи ленты — для роста между записями.
+    last_timeline_mem: HashMap<(i32, u64), u64>,
+    /// Тяжёлые процессы прошлой записи ленты: (имя, память) — для «появился/исчез».
+    last_timeline_heavy: HashMap<(i32, u64), (String, u64)>,
     ticks: u64,
 }
 
@@ -238,6 +242,8 @@ impl Monitor {
             growth: HashMap::new(),
             cwds: HashMap::new(),
             policies: HashMap::new(),
+            last_timeline_mem: HashMap::new(),
+            last_timeline_heavy: HashMap::new(),
             ticks: 0,
         }
     }
@@ -288,6 +294,7 @@ impl Monitor {
             snap.processes.iter().map(|p| (p.pid, p.started_at)).collect();
         self.cwds.retain(|k, _| alive.contains(k));
         self.policies.retain(|k, _| alive.contains(k));
+        self.last_timeline_mem.retain(|k, _| alive.contains(k));
         for p in snap.processes.iter().filter(|p| is_dev(&p.name)) {
             let key = (p.pid, p.started_at);
             if !self.cwds.contains_key(&key) {
@@ -339,9 +346,36 @@ impl Monitor {
                 self.cwds.insert(key, cwd);
             }
         }
+        // Рост памяти между записями и события жизни тяжёлых процессов (≥ 1 ГБ).
+        let mut growths: HashMap<(i32, u64), i64> = HashMap::new();
+        let mut events: Vec<String> = Vec::new();
+        let mut heavy: HashMap<(i32, u64), (String, u64)> = HashMap::new();
+        for p in &top {
+            let key = (p.pid, p.started_at);
+            let mem = p.reclaim();
+            if let Some(prev) = self.last_timeline_mem.get(&key) {
+                growths.insert(key, mem as i64 - *prev as i64);
+            }
+            self.last_timeline_mem.insert(key, mem);
+            if mem >= crate::model::GIB {
+                heavy.insert(key, (p.name.clone(), mem));
+            }
+        }
+        for (key, (name, mem)) in &heavy {
+            if !self.last_timeline_heavy.contains_key(key) {
+                events.push(format!("появился {name} {}", crate::fmt::bytes(*mem)));
+            }
+        }
+        for (key, (name, mem)) in &self.last_timeline_heavy {
+            if !heavy.contains_key(key) {
+                events.push(format!("исчез {name} {}", crate::fmt::bytes(*mem)));
+            }
+        }
+        self.last_timeline_heavy = heavy;
         // Нагрузка и диск — уже в сводке этого тика (`d.host`), повторно не собираем.
         let brief = guard.map(|g| g.brief());
-        crate::timeline::encode_record(d, snap, &top, &self.cwds, d.host, brief.as_ref())
+        let extras = crate::timeline::RecordExtras { growths, events };
+        crate::timeline::encode_record(d, snap, &top, &self.cwds, d.host, brief.as_ref(), &extras)
     }
 
     /// Подробности процесса по итогу шага (для разовых прогонов, например `rmon why`).
