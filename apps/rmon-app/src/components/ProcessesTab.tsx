@@ -3,6 +3,7 @@ import { cmdHint, cwdShort, GENERIC_NAMES, fmtAge, fmtBytes, fmtGrowth, fmtPct, 
 import type { KillTarget, ProcessRow, ProcKey } from "../types";
 import type { KillRequest } from "./KillDialog";
 import { KillButton, PolicyTag } from "./Kill";
+import { TableCell, TableHeadCell, TableRow } from "./Table";
 
 const ROW_H = 24;
 const OVERSCAN = 12;
@@ -214,18 +215,20 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
         )}
       </div>
       <div className="ptable" ref={scrollRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
-        <div className="prow phead" role="row">
+        <div className="trow thead prow phead" role="row">
           {COLUMNS.map((c, i) => (
-            <div
-              key={i}
-              role="columnheader"
-              className={`${c.num ? "num" : ""} ${c.cls ?? ""} ${c.key ? "sortable" : ""} ${c.key === sortKey ? "sorted" : ""}`}
-              onClick={c.key ? () => onSort(c.key!) : undefined}
+            <TableHeadCell
+              key={c.key ?? `act-${i}`}
+              num={c.num}
               title={c.title}
+              className={c.cls ?? ""}
+              sortKey={c.key ?? undefined}
+              active={c.key != null && c.key === sortKey}
+              desc={desc}
+              onSort={c.key ? () => onSort(c.key!) : undefined}
             >
               {c.label}
-              {c.key === sortKey && <span className="arrow">{desc ? "▾" : "▴"}</span>}
-            </div>
+            </TableHeadCell>
           ))}
         </div>
         <div className="pbody" style={{ height: n * ROW_H }}>
@@ -247,31 +250,41 @@ const Row = memo(function Row({ r, now, onKill, onOpen }: { r: ProcessRow; now: 
   const hint = GENERIC_NAMES.has(r.name) ? cmdHint(r.name, r.args) : "";
   const dir = r.cwd ? cwdShort(r.cwd).replace(/^~$/, "") : "";
   return (
-    <div className={`prow st-${r.state}`} role="row" onClick={() => onOpen(r)}>
-      <div className="num dim">{r.pid}</div>
-      <div className="name" title={r.cwd ? `${r.cwd}\n${cmd}` : cmd}>
+    <TableRow className={`prow st-${r.state}`} onClick={() => onOpen(r)}>
+      <TableCell num className="dim">
+        {r.pid}
+      </TableCell>
+      <TableCell className="name" title={r.cwd ? `${r.cwd}\n${cmd}` : cmd}>
         {r.name}
         {dir && <span className="cwd-chip">{dir}</span>}
         {hint ? <span className="dim"> {hint}</span> : r.app_group !== r.name && <span className="dim"> · {r.app_group}</span>}
-      </div>
-      <div className="num strong" title={r.footprint == null ? "footprint недоступен (нет прав), показан RSS" : undefined}>
+      </TableCell>
+      <TableCell num className="strong" title={r.footprint == null ? "footprint недоступен (нет прав), показан RSS" : undefined}>
         {fmtBytes(r.footprint ?? r.rss)}
         {r.footprint == null && <span className="dim">*</span>}
-      </div>
-      <div className="num dim c-opt">{fmtBytes(r.rss)}</div>
-      <div className={`num ${g != null && g >= 10 * MB ? "grow-hot" : g != null && g >= MB ? "grow-warm" : "dim"}`}>
+      </TableCell>
+      <TableCell num className="dim c-opt">
+        {fmtBytes(r.rss)}
+      </TableCell>
+      <TableCell num className={g != null && g >= 10 * MB ? "grow-hot" : g != null && g >= MB ? "grow-warm" : "dim"}>
         {fmtGrowth(g)}
-      </div>
-      <div className={`num ${r.cpu_pct >= 50 ? "grow-warm" : ""}`}>{fmtPct(r.cpu_pct)}</div>
-      <div className="num dim c-opt">{r.threads}</div>
-      <div className="num dim">{fmtAge(r.started_at, now)}</div>
-      <div className="dim">{STATE_LABEL[r.state]}</div>
-      <div>
+      </TableCell>
+      <TableCell num className={r.cpu_pct >= 50 ? "grow-warm" : ""}>
+        {fmtPct(r.cpu_pct)}
+      </TableCell>
+      <TableCell num className="dim c-opt">
+        {r.threads}
+      </TableCell>
+      <TableCell num className="dim">
+        {fmtAge(r.started_at, now)}
+      </TableCell>
+      <TableCell className="dim">{STATE_LABEL[r.state]}</TableCell>
+      <TableCell>
         <PolicyTag policy={r.policy} />
-      </div>
-      <div className="act">
+      </TableCell>
+      <TableCell className="act">
         {r.policy.kind !== "protected" && <KillButton target={processTarget(r, "Процессы")} onKill={onKill} />}
-      </div>
-    </div>
+      </TableCell>
+    </TableRow>
   );
 });
