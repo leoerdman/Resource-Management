@@ -172,8 +172,7 @@ fn tray_glyph(n: u32, arc: (u8, u8, u8), needle: (u8, u8, u8)) -> Image<'static>
                     let dy = qy - cy;
                     let r = (dx * dx + dy * dy).sqrt();
                     let in_band = qy <= cy && ri <= r && r <= ro;
-                    let in_cap = dist(qx - p180.0, qy - p180.1) <= cap
-                        || dist(qx - p0.0, qy - p0.1) <= cap;
+                    let in_cap = dist(qx - p180.0, qy - p180.1) <= cap || dist(qx - p0.0, qy - p0.1) <= cap;
                     if in_band || in_cap {
                         arc_cov += 1;
                     }
