@@ -409,10 +409,17 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
     for e in r.episodes.iter().rev().take(10) {
         let zone = e.zone.as_deref().map(|z| format!(", зона {z}")).unwrap_or_default();
         let top = e.top_name.as_deref().map(|n| format!(", топ {n} {}", bytes(e.top_mem))).unwrap_or_default();
+        // Одна запись ленты — это всплеск, а не эпизод нулевой длины.
+        let span = e.to.saturating_sub(e.from);
+        let lasted = if span < 120 {
+            "разовый всплеск".to_string()
+        } else {
+            format!("длился {}", duration_human(span))
+        };
         println!(
-            "  {} назад, длился {}: давление {}{}, занято {}, своп {}{}",
+            "  {} назад, {}: давление {}{}, занято {}, своп {}{}",
             ago(e.peak_ts),
-            duration_human(e.to.saturating_sub(e.from)),
+            lasted,
             e.pressure.as_str(),
             zone,
             bytes(e.peak_used),
@@ -422,11 +429,12 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
     }
     println!("\n{}", paint.bold("Группы: пик за период"));
     for g in &r.groups {
+        let count = if g.max_count > 0 { g.max_count.to_string() } else { "—".to_string() };
         println!(
             "  {:>9}  в среднем {:>9}  {:>3} проц.  {} (пик {} назад)",
             bytes(g.peak_mem),
             bytes(g.avg_mem),
-            g.max_count,
+            count,
             g.name,
             ago(g.peak_ts)
         );

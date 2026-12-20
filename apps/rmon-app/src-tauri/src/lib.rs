@@ -360,10 +360,7 @@ async fn read_history(hours: Option<u32>) -> Result<rmon_core::timeline::History
 /// Настоящий значок приложения по пути его бинарника; `None` — рисовать монограмму.
 #[tauri::command]
 async fn app_icon(exe: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || icons::icon_data_url(&exe))
-        .await
-        .ok()
-        .flatten()
+    tauri::async_runtime::spawn_blocking(move || icons::icon_data_url(&exe)).await.ok().flatten()
 }
 
 /// Состояние сторожа.

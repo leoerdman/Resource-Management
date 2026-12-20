@@ -150,10 +150,7 @@ mod tests {
 
     #[test]
     fn bundle_is_found_by_app_component() {
-        assert_eq!(
-            bundle_of("/Applications/Foo.app/Contents/MacOS/Foo"),
-            Some(PathBuf::from("/Applications/Foo.app"))
-        );
+        assert_eq!(bundle_of("/Applications/Foo.app/Contents/MacOS/Foo"), Some(PathBuf::from("/Applications/Foo.app")));
         assert_eq!(
             bundle_of("/Applications/Bar.app/Contents/Frameworks/Bar Helper.app/Contents/MacOS/Bar Helper"),
             Some(PathBuf::from("/Applications/Bar.app"))

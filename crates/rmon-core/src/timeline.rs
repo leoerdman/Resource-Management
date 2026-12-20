@@ -596,7 +596,7 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
                 let a = groups.entry(name.to_string()).or_default();
                 a.samples += 1;
                 a.sum = a.sum.saturating_add(mem);
-                a.max_count = a.max_count.max(1);
+                // Число процессов в старых записях неизвестно: 0 в отчёте значит «нет данных».
                 if mem >= a.peak_mem {
                     a.peak_mem = mem;
                     a.peak_ts = rec.ts;
