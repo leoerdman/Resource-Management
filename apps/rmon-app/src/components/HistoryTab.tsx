@@ -203,6 +203,7 @@ export const HistoryTab = memo(function HistoryTab() {
                       <th className="num">Своп</th>
                       <th className="num">Сжато</th>
                       <th className="num">Доступно</th>
+                      <th className="num">Диск</th>
                       <th>Топ-процесс</th>
                     </tr>
                   </thead>
@@ -220,6 +221,9 @@ export const HistoryTab = memo(function HistoryTab() {
                         <td className="num">{fmtBytes(p.swap_used)}</td>
                         <td className="num">{fmtBytes(p.compressed)}</td>
                         <td className="num">{fmtPct(p.available_pct)} %</td>
+                        <td className="num" title={p.disk_free == null ? "нет данных в старых записях" : undefined}>
+                          {p.disk_free == null ? "—" : fmtBytes(p.disk_free)}
+                        </td>
                         <td className="ellipsis" title={p.top_cmd}>
                           {p.top_name ?? "—"}
                           {p.top_group ? <span className="dim"> · {p.top_group}</span> : null}
