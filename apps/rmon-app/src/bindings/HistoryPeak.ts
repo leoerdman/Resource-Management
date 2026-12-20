@@ -34,9 +34,9 @@ compressed: number,
  */
 available_pct: number, 
 /**
- * Свободно на диске, байт.
+ * Свободно на диске, байт (`null` — старые записи без диска).
  */
-disk_free: number, 
+disk_free: number | null, 
 /**
  * Самый крупный процесс.
  */

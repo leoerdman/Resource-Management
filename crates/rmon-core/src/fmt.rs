@@ -56,6 +56,15 @@ pub fn duration_human(seconds: u64) -> String {
     }
 }
 
+/// Длительность эпизода человеку: одиночная запись — «разовый всплеск», иначе окно.
+pub fn episode_duration(from: u64, to: u64, samples: u64) -> String {
+    if samples <= 1 || to <= from {
+        "разовый всплеск".to_string()
+    } else {
+        duration_human(to.saturating_sub(from))
+    }
+}
+
 /// Проценты с одним знаком: «13,4 %».
 pub fn percent(value: f64) -> String {
     format!("{} %", decimal1(value))
@@ -114,5 +123,12 @@ mod tests {
     fn prints_percent() {
         assert_eq!(percent(13.42), "13,4 %");
         assert_eq!(percent(4.0), "4 %");
+    }
+
+    #[test]
+    fn episode_duration_distinguishes_single_record() {
+        assert_eq!(episode_duration(100, 100, 1), "разовый всплеск");
+        assert_eq!(episode_duration(100, 160, 2), "1 мин");
+        assert_eq!(episode_duration(100, 160, 0), "разовый всплеск", "нет записей — не «0 с»");
     }
 }

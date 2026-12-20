@@ -244,9 +244,9 @@ pub struct HistorySample {
     pub available_min: u8,
     /// Худшее давление за бакет.
     pub pressure: Pressure,
-    /// Свободно на диске: минимум (0 — старые записи без диска).
-    #[ts(type = "number")]
-    pub disk_free_min: u64,
+    /// Свободно на диске: минимум за бакет (`null` — старые записи без диска).
+    #[ts(type = "number | null")]
+    pub disk_free_min: Option<u64>,
     /// Самый крупный процесс в бакете.
     pub top_name: Option<String>,
     /// Его группа.
@@ -306,9 +306,9 @@ pub struct HistoryGroup {
     /// Средняя память, когда группа была в топе, байт.
     #[ts(type = "number")]
     pub avg_mem: u64,
-    /// Максимум процессов в группе.
-    #[ts(type = "number")]
-    pub max_count: u32,
+    /// Максимум процессов в группе (`null` — старые записи без счётчика).
+    #[ts(type = "number | null")]
+    pub max_count: Option<u32>,
     /// Сколько записей ленты видели группу.
     #[ts(type = "number")]
     pub samples: u64,
@@ -368,9 +368,9 @@ pub struct HistoryPeak {
     pub compressed: u64,
     /// Доступно, %.
     pub available_pct: u8,
-    /// Свободно на диске, байт.
-    #[ts(type = "number")]
-    pub disk_free: u64,
+    /// Свободно на диске, байт (`null` — старые записи без диска).
+    #[ts(type = "number | null")]
+    pub disk_free: Option<u64>,
     /// Самый крупный процесс.
     pub top_name: Option<String>,
     /// Его группа.
@@ -397,7 +397,7 @@ struct RawRecord {
     #[serde(default)]
     compressed: u64,
     #[serde(default)]
-    disk_free: u64,
+    disk_free: Option<u64>,
     #[serde(default)]
     top: Vec<RawTop>,
     #[serde(default)]
@@ -560,8 +560,8 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
         p.compressed_max = p.compressed_max.max(rec.compressed);
         p.available_min = p.available_min.min(rec.available_pct);
         p.pressure = max_pressure(p.pressure, rec.pressure);
-        if rec.disk_free > 0 {
-            p.disk_free_min = p.disk_free_min.min(rec.disk_free);
+        if let Some(df) = rec.disk_free {
+            p.disk_free_min = p.disk_free_min.min(df);
         }
         if rec.used >= p.best_used {
             p.best_used = rec.used;
@@ -579,7 +579,9 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
                 let a = groups.entry(g.name.clone()).or_default();
                 a.samples += 1;
                 a.sum = a.sum.saturating_add(g.mem);
-                a.max_count = a.max_count.max(g.count);
+                if g.count > 0 {
+                    a.max_count = Some(a.max_count.map_or(g.count, |c| c.max(g.count)));
+                }
                 if g.mem >= a.peak_mem {
                     a.peak_mem = g.mem;
                     a.peak_ts = rec.ts;
@@ -596,7 +598,6 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
                 let a = groups.entry(name.to_string()).or_default();
                 a.samples += 1;
                 a.sum = a.sum.saturating_add(mem);
-                // Число процессов в старых записях неизвестно: 0 в отчёте значит «нет данных».
                 if mem >= a.peak_mem {
                     a.peak_mem = mem;
                     a.peak_ts = rec.ts;
@@ -695,7 +696,7 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
             compressed_max: p.compressed_max,
             available_min: if p.available_min == 255 { 0 } else { p.available_min },
             pressure: p.pressure,
-            disk_free_min: if p.disk_free_min == u64::MAX { 0 } else { p.disk_free_min },
+            disk_free_min: if p.disk_free_min == u64::MAX { None } else { Some(p.disk_free_min) },
             top_name: p.top_name,
             top_group: p.top_group,
             top_mem: p.top_mem,
@@ -777,7 +778,7 @@ struct GroupAgg {
     peak_mem: u64,
     peak_ts: u64,
     sum: u64,
-    max_count: u32,
+    max_count: Option<u32>,
     samples: u64,
 }
 
@@ -902,7 +903,7 @@ mod tests {
         assert_eq!(r.points[1].pressure, Pressure::Warning);
         assert_eq!(r.points[2].pressure, Pressure::Critical);
         assert_eq!(r.points[2].available_min, 5);
-        assert_eq!(r.points[2].disk_free_min, 4000);
+        assert_eq!(r.points[2].disk_free_min, Some(4000));
         assert_eq!(r.points[2].top_name.as_deref(), Some("Google Chrome"));
         assert_eq!(r.points[2].top_group.as_deref(), Some("Google Chrome (headless)"));
         assert_eq!(r.episodes.len(), 1);
@@ -933,6 +934,43 @@ mod tests {
         assert_eq!(r.peaks[0].pressure, Pressure::Critical);
         assert_eq!(r.peaks[0].zone.as_deref(), Some("red"));
         assert_eq!(r.peaks[0].top_name.as_deref(), Some("Google Chrome"));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn old_records_have_no_fake_count_or_disk() {
+        // v1: нет groups (счётчика процессов) и нет поля диска.
+        let old = r#"{"ts":1000,"pressure":"normal","available_pct":60,"used":300,"top":[{"pid":1,"name":"node","mem":50},{"pid":2,"name":"node","mem":40}]}"#.to_string();
+        let path = temp_log("old-null", &[old]);
+        let r = report_at(&path, 900, 1300);
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v["groups"][0]["max_count"].is_null(), "старая запись без groups: число процессов неизвестно");
+        assert!(v["points"][0]["disk_free_min"].is_null(), "старая запись без диска: поле отсутствует");
+        assert!(v["peaks"][0]["disk_free"].is_null(), "пик без диска: поле отсутствует");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn fresh_record_reports_real_count_and_disk() {
+        let fresh = r#"{"ts":1100,"pressure":"normal","available_pct":50,"used":500,"disk_free":7000,"groups":[{"name":"node","mem":700,"count":4}],"top":[{"pid":1,"started_at":10,"name":"node","group":"node","mem":700}]}"#.to_string();
+        let path = temp_log("fresh-fields", &[fresh]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.groups[0].max_count, Some(4));
+        assert_eq!(r.points[0].disk_free_min, Some(7000));
+        assert_eq!(r.peaks[0].disk_free, Some(7000));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn single_record_episode_is_a_spike() {
+        let hot = r#"{"ts":1000,"pressure":"critical","available_pct":5,"used":900,"swap_used":100}"#.to_string();
+        let path = temp_log("spike", &[hot]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.episodes.len(), 1);
+        let e = &r.episodes[0];
+        assert_eq!(e.samples, 1);
+        assert_eq!(e.from, e.to, "разовая запись — нулевой интервал");
+        assert_eq!(crate::fmt::episode_duration(e.from, e.to, e.samples), "разовый всплеск");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
