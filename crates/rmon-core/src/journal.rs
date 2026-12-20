@@ -441,4 +441,18 @@ mod tests {
         assert!(std::fs::metadata(&file).unwrap().len() <= 100, "предел размера — до половины");
         std::fs::remove_dir_all(dir).ok();
     }
+
+    #[test]
+    fn append_to_unwritable_parent_is_an_error_not_a_panic() {
+        // ENOSPC/нет прав/битый путь: append_retained возвращает ошибку и не паникует,
+        // а писатели (лента, журнал сторожа) её логируют и продолжают.
+        let dir = std::env::temp_dir().join(format!("rmon-journal-enospc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "file").unwrap();
+        // Родитель журнала — обычный файл: create_dir_all не может пройти сквозь него.
+        let path = blocker.join("events.jsonl");
+        assert!(append_retained(&path, "{\"ts\":1}").is_err(), "запись в не-каталог — ошибка, не паника");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

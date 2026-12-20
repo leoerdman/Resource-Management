@@ -244,4 +244,51 @@ mod tests {
         assert!(out.exited, "{}", out.message);
         reaper.join().unwrap().unwrap();
     }
+
+    /// Платформа, где pid уже занят другим процессом: сверка личности должна отказать до сигнала.
+    struct ReusedPid {
+        signaled: bool,
+    }
+
+    impl Platform for ReusedPid {
+        fn system_memory(&self) -> crate::Result<crate::model::SystemMemory> {
+            Ok(crate::model::SystemMemory::default())
+        }
+
+        fn processes(&mut self) -> crate::Result<Vec<crate::platform::ProcessSample>> {
+            Ok(Vec::new())
+        }
+
+        fn process(&mut self, _pid: i32) -> crate::Result<Option<ProcessInfo>> {
+            // По этому pid уже живёт другой процесс: started_at не совпадает с целью из снимка.
+            let mut current = proc(42, "node", Some("/bin/node"));
+            current.started_at = 2;
+            Ok(Some(current))
+        }
+
+        fn signal(&mut self, _pid: i32, _signal: crate::platform::Signal) -> crate::Result<()> {
+            self.signaled = true;
+            Ok(())
+        }
+
+        fn alive(&mut self, _pid: i32) -> crate::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn reused_pid_is_refused_before_signal() {
+        // Цель из снимка — started_at 1; «текущий» процесс по этому pid — started_at 2 (pid переиспользован).
+        let mut target = proc(42, "node", Some("/bin/node"));
+        target.started_at = 1;
+        let mut plat = ReusedPid { signaled: false };
+        let err = kill_with(
+            &mut plat,
+            &target,
+            KillRequest { reason: "тест".into(), confirm: true, ..Default::default() },
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::IdentityMismatch { .. }), "{err}");
+        assert!(!plat.signaled, "чужому процессу сигнал не посылается");
+    }
 }

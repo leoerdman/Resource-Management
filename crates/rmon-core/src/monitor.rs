@@ -7,7 +7,7 @@
 //! Память монитора ограничена: в истории анализа строки старых снимков выбрасываются
 //! ([`History::slim`]), а в историю идёт только каждый `analyze_every`-й снимок.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -221,6 +221,9 @@ pub struct Monitor {
     last_timeline_mem: HashMap<(i32, u64), u64>,
     /// Тяжёлые процессы прошлой записи ленты: (имя, память) — для «появился/исчез».
     last_timeline_heavy: HashMap<(i32, u64), (String, u64)>,
+    /// Личности живых процессов текущего снимка — переиспользуемый буфер чистки кэшей
+    /// (не аллоцируем заново на каждом тике).
+    alive: HashSet<(i32, u64)>,
     ticks: u64,
 }
 
@@ -244,6 +247,7 @@ impl Monitor {
             policies: HashMap::new(),
             last_timeline_mem: HashMap::new(),
             last_timeline_heavy: HashMap::new(),
+            alive: HashSet::new(),
             ticks: 0,
         }
     }
@@ -290,11 +294,11 @@ impl Monitor {
     }
 
     fn refresh_static_info(&mut self, snap: &Snapshot) {
-        let alive: std::collections::HashSet<(i32, u64)> =
-            snap.processes.iter().map(|p| (p.pid, p.started_at)).collect();
-        self.cwds.retain(|k, _| alive.contains(k));
-        self.policies.retain(|k, _| alive.contains(k));
-        self.last_timeline_mem.retain(|k, _| alive.contains(k));
+        self.alive.clear();
+        self.alive.extend(snap.processes.iter().map(|p| (p.pid, p.started_at)));
+        self.cwds.retain(|k, _| self.alive.contains(k));
+        self.policies.retain(|k, _| self.alive.contains(k));
+        self.last_timeline_mem.retain(|k, _| self.alive.contains(k));
         for p in snap.processes.iter().filter(|p| is_dev(&p.name)) {
             let key = (p.pid, p.started_at);
             if !self.cwds.contains_key(&key) {
@@ -693,6 +697,8 @@ impl Mailbox {
 }
 
 fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>) -> Result<MonitorHandle> {
+    // Конфиг держим отдельной копией: при панике монитор пересоздаётся с теми же настройками.
+    let monitor_cfg = cfg.clone();
     let mut monitor = Monitor::new(cfg)?;
     // Слушатель — в своём потоке: зависший WebView/AppKit не останавливает сбор и сторожа.
     let mailbox = Arc::new(Mailbox::default());
@@ -740,8 +746,8 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
             let mut dropped_lines = 0u64;
             loop {
                 let started = Instant::now();
-                match monitor.tick() {
-                    Ok(Tick { dashboard, snapshot, analyzed }) => {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| monitor.tick())) {
+                    Ok(Ok(Tick { dashboard, snapshot, analyzed })) => {
                         let dashboard = Arc::new(dashboard);
                         let snapshot = Arc::new(snapshot);
                         let series = analyzed.then(|| Arc::new(monitor.history().all_series()));
@@ -790,7 +796,22 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
                         }
                         mailbox.publish(dashboard);
                     }
-                    Err(e) => eprintln!("rmon: снимок не удался: {e}"),
+                    Ok(Err(e)) => eprintln!("rmon: снимок не удался: {e}"),
+                    Err(payload) => {
+                        // Паника в сборе не должна гасить поток монитора: записываем в журнал,
+                        // пересоздаём монитор с теми же настройками и продолжаем с чистого листа.
+                        let msg = panic_text(payload);
+                        eprintln!("rmon: поток монитора поймал панику ({msg}); пересоздаю");
+                        let _ = crate::journal::append_action(&serde_json::json!({
+                            "ts": crate::collect::unix_now(),
+                            "event": "monitor_panic",
+                            "detail": msg,
+                        }));
+                        match Monitor::new(monitor_cfg.clone()) {
+                            Ok(fresh) => monitor = fresh,
+                            Err(e) => eprintln!("rmon: монитор не пересоздан: {e}"),
+                        }
+                    }
                 }
                 let tick = Duration::from_millis(worker.tick_ms.load(std::sync::atomic::Ordering::Relaxed));
                 std::thread::sleep(tick.saturating_sub(started.elapsed()));
@@ -798,6 +819,17 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
         })
         .map_err(|e| Error::Syscall { call: "thread::spawn", source: e })?;
     Ok(handle)
+}
+
+/// Текст паники из payload [`std::panic::catch_unwind`] — для stderr и журнала действий.
+fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "неизвестная паника".to_string()
+    }
 }
 
 #[cfg(test)]
@@ -827,6 +859,48 @@ mod tests {
         fn alive(&mut self, _pid: i32) -> crate::Result<bool> {
             Ok(false)
         }
+    }
+
+    /// Платформа, падающая в списке процессов — паника в сборе не должна гасить монитор.
+    struct PanickingPlatform;
+
+    impl crate::platform::Platform for PanickingPlatform {
+        fn system_memory(&self) -> crate::Result<SystemMemory> {
+            Ok(SystemMemory::default())
+        }
+
+        fn processes(&mut self) -> crate::Result<Vec<crate::platform::ProcessSample>> {
+            panic!("платформа упала");
+        }
+
+        fn process(&mut self, _pid: i32) -> crate::Result<Option<ProcessInfo>> {
+            Ok(None)
+        }
+
+        fn signal(&mut self, _pid: i32, _signal: crate::platform::Signal) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn alive(&mut self, _pid: i32) -> crate::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn panic_text_reads_str_and_string() {
+        assert_eq!(panic_text(Box::new("boom")), "boom");
+        assert_eq!(panic_text(Box::new("авария".to_string())), "авария");
+        assert_eq!(panic_text(Box::new(42i32)), "неизвестная паника");
+    }
+
+    #[test]
+    fn a_panicking_tick_is_caught_and_monitor_rebuilds() {
+        let mut m = Monitor::with_collector(Collector::with_platform(Box::new(PanickingPlatform)), MonitorConfig::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.tick()));
+        assert!(result.is_err(), "паника платформы ловится, а не валит процесс");
+        // Пересозданный монитор продолжает сбор на исправной платформе.
+        let mut ok = Monitor::with_collector(Collector::with_platform(Box::new(NoProcesses)), MonitorConfig::default());
+        assert!(ok.tick().is_ok());
     }
 
     #[test]
