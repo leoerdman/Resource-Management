@@ -263,7 +263,7 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
     }
     case "no-victim":
       return (
-        <li className="gev ev-novictim">
+        <li className={open ? "gev ev-novictim open" : "gev ev-novictim"}>
           {time}
           <div className="gbody">
             <div>

@@ -1,4 +1,14 @@
-import type { Dashboard, GuardEvent, GuardStatus, JournalEntry, KillArgs, KillOutcome, ProcessDetails, Settings } from "./types";
+import type {
+  Dashboard,
+  GuardEvent,
+  GuardStatus,
+  HistoryReport,
+  JournalEntry,
+  KillArgs,
+  KillOutcome,
+  ProcessDetails,
+  Settings,
+} from "./types";
 
 /** Rust `Result<KillOutcome, String>` as serde sends it. */
 export type KillManyResult = { Ok: KillOutcome } | { Err: string };
@@ -15,6 +25,9 @@ export interface Backend {
   details(pid: number, startedAt: number): Promise<ProcessDetails>;
   kill(args: KillArgs): Promise<KillOutcome>;
   readJournal(): Promise<JournalEntry[]>;
+  readHistory(hours: number): Promise<HistoryReport>;
+  /** Иконка приложения по пути его бинарника: готовый data URL или null. */
+  appIcon(exe: string): Promise<string | null>;
   /** Kill several at once (in parallel on the backend, one dashboard push). Results follow `targets`. */
   killMany(targets: [number, number][], confirm: boolean, reason: string): Promise<KillManyResult[]>;
 
@@ -54,6 +67,8 @@ async function tauriBackend(): Promise<Backend> {
     details: (pid, startedAt) => invoke<ProcessDetails>("process_details", { pid, startedAt }),
     kill: (args) => invoke<KillOutcome>("kill_process", { ...args }),
     readJournal: () => invoke<JournalEntry[]>("read_journal"),
+    readHistory: (hours) => invoke<HistoryReport>("read_history", { hours }),
+    appIcon: (exe) => invoke<string | null>("app_icon", { exe }),
     killMany: (targets, confirm, reason) => invoke<KillManyResult[]>("kill_processes", { targets, confirm, reason }),
     guardStatus: () => invoke<GuardStatus>("guard_status"),
     onGuardEvent: (cb) => listen<GuardEvent>("rmon://guard", (e) => cb(e.payload)),

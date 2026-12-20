@@ -72,6 +72,12 @@ export function fmtClock(ts: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/** "14:05" — без секунд, для осей графиков, где секунды только шумят. */
+export function fmtHm(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function fmtDateTime(ts: number): string {
   const d = new Date(ts * 1000);
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${fmtClock(ts)}`;

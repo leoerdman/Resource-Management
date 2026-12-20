@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::Result;
-use crate::model::{ProcessInfo, Snapshot};
+use crate::model::{HostStats, ProcessInfo, Snapshot};
 use crate::platform::{self, Platform};
 
 /// Делает снимки. Держит прошлое процессорное время, чтобы считать `cpu_pct`.
@@ -34,7 +34,7 @@ impl Collector {
         let elapsed_ns = self.last_at.map(|t| now.duration_since(t).as_nanos() as f64);
 
         let mut next = HashMap::with_capacity(samples.len());
-        let processes = samples
+        let mut processes: Vec<ProcessInfo> = samples
             .into_iter()
             .map(|s| {
                 let key = (s.info.pid, s.info.started_at);
@@ -48,6 +48,8 @@ impl Collector {
                 info
             })
             .collect();
+        // Хелперы браузера наследуют группу headless-родителя (по цепочке ppid).
+        crate::group::mark_headless_browsers(&mut processes);
         self.last = next;
         self.last_at = Some(now);
         Ok(Snapshot { taken_at: unix_now(), system, processes })
@@ -61,6 +63,11 @@ impl Collector {
     /// Рабочий каталог процесса.
     pub fn cwd(&mut self, pid: i32) -> Result<Option<String>> {
         self.platform.cwd(pid)
+    }
+
+    /// Нагрузка, диск и время с загрузки — для ленты истории.
+    pub fn host_stats(&self) -> HostStats {
+        self.platform.host_stats()
     }
 
     /// Доступ к платформе (снятие процессов).

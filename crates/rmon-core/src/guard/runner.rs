@@ -256,6 +256,19 @@ pub struct GuardStatus {
     pub recent: Vec<GuardEvent>,
 }
 
+/// Короткая сводка состояния сторожа — без списка последних событий (для трея и ленты).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuardBrief {
+    /// Режим.
+    pub mode: GuardMode,
+    /// Зона.
+    pub zone: Option<crate::guard::Zone>,
+    /// Почему такая зона.
+    pub why: String,
+    /// Сколько держится красное, с.
+    pub red_for_secs: u64,
+}
+
 /// Журнал событий сторожа.
 pub fn events_log() -> PathBuf {
     config::log_dir().join("guard.jsonl")
@@ -269,12 +282,13 @@ fn append_event(ev: &GuardEvent) {
     }
 }
 
-/// Последние события из журнала, новые сверху.
+/// Последние события из журнала, новые сверху. Читается хвост файла, а не весь журнал.
 pub fn read_events(limit: usize) -> Vec<GuardEvent> {
-    let Ok(text) = std::fs::read_to_string(events_log()) else { return Vec::new() };
-    let mut out: Vec<GuardEvent> =
-        text.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).take(limit).collect();
-    out.shrink_to_fit();
+    let mut out: Vec<GuardEvent> = crate::journal::tail_values(&events_log(), limit)
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<GuardEvent>(v).ok())
+        .collect();
+    out.reverse();
     out
 }
 
@@ -336,6 +350,13 @@ impl GuardHandle {
     /// Состояние.
     pub fn status(&self) -> GuardStatus {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone()
+    }
+
+    /// Короткая сводка без клонирования списка событий.
+    pub fn brief(&self) -> GuardBrief {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let s = &st.status;
+        GuardBrief { mode: s.mode.clone(), zone: s.zone, why: s.zone_why.clone(), red_for_secs: s.red_for_secs }
     }
 
     /// Включить/выключить, проба, уведомления — запись в `config.toml` и немедленное применение.

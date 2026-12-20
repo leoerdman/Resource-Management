@@ -4,6 +4,15 @@ import type { AppGroup, ProcessRow, ProcKey } from "../types";
 import type { KillRequest } from "./KillDialog";
 import { KillButton, PolicyTag } from "./Kill";
 import { processTarget } from "./ProcessesTab";
+import { AppIcon } from "./AppIcon";
+
+type GroupOrder = "mem" | "name" | "count";
+
+const ORDERS: { key: GroupOrder; label: string; title: string }[] = [
+  { key: "mem", label: "Память", title: "Больше всего памяти сверху" },
+  { key: "name", label: "Имя", title: "По алфавиту — порядок не меняется между обновлениями" },
+  { key: "count", label: "Процессы", title: "Больше всего процессов сверху" },
+];
 
 interface Props {
   groups: AppGroup[];
@@ -16,11 +25,26 @@ interface Props {
 
 export const AppsTab = memo(function AppsTab({ groups, processes, total, now, onKill, onOpen }: Props) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [order, setOrder] = useState<GroupOrder>("mem");
 
-  const sorted = useMemo(() => [...groups].sort((a, b) => b.footprint - a.footprint), [groups]);
+  const sorted = useMemo(() => {
+    const list = [...groups];
+    if (order === "name") list.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    else if (order === "count") list.sort((a, b) => b.count - a.count || b.footprint - a.footprint);
+    else list.sort((a, b) => b.footprint - a.footprint);
+    return list;
+  }, [groups, order]);
   const byPid = useMemo(() => {
     const m = new Map<number, ProcessRow>();
     for (const r of processes) m.set(r.pid, r);
+    return m;
+  }, [processes]);
+  // Бандл приложения берём у любого его процесса: имя группы стабильно, exe — путь к .app.
+  const exeOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of processes) {
+      if (r.exe && !m.has(r.app_group)) m.set(r.app_group, r.exe);
+    }
     return m;
   }, [processes]);
 
@@ -35,7 +59,28 @@ export const AppsTab = memo(function AppsTab({ groups, processes, total, now, on
 
   return (
     <div className="pane-scroll">
+      <div className="apps-head">
+        <span className="dim small">
+          {groups.length} {plural(groups.length, "приложение", "приложения", "приложений")} · {fmtBytes(total)}
+        </span>
+        <div className="seg-ctl" role="group" aria-label="Порядок приложений">
+          {ORDERS.map((o) => (
+            <button key={o.key} className={o.key === order ? "on" : ""} onClick={() => setOrder(o.key)} title={o.title}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="groups">
+        <div className="group-head group-cols" aria-hidden="true">
+          <span />
+          <span />
+          <span>Приложение</span>
+          <span className="dim">Процессы</span>
+          <span />
+          <span className="num dim">Доля</span>
+          <span className="num dim">Память</span>
+        </div>
         {sorted.map((g) => (
           <GroupRow
             key={g.name}
@@ -44,6 +89,7 @@ export const AppsTab = memo(function AppsTab({ groups, processes, total, now, on
             expanded={open.has(g.name)}
             rows={open.has(g.name) ? g.pids : null}
             byPid={byPid}
+            exe={exeOf.get(g.name) ?? null}
             now={now}
             onToggle={toggle}
             onKill={onKill}
@@ -61,13 +107,14 @@ interface RowProps {
   expanded: boolean;
   rows: number[] | null;
   byPid: Map<number, ProcessRow>;
+  exe: string | null;
   now: number;
   onToggle: (name: string) => void;
   onKill: (r: KillRequest) => void;
   onOpen: (k: ProcKey) => void;
 }
 
-function GroupRow({ g, total, expanded, rows, byPid, now, onToggle, onKill, onOpen }: RowProps) {
+function GroupRow({ g, total, expanded, rows, byPid, exe, now, onToggle, onKill, onOpen }: RowProps) {
   const share = total ? (g.footprint / total) * 100 : 0;
   const procs = useMemo(() => {
     if (!rows) return null;
@@ -83,6 +130,7 @@ function GroupRow({ g, total, expanded, rows, byPid, now, onToggle, onKill, onOp
     <div className={expanded ? "group open" : "group"}>
       <button className="group-head" onClick={() => onToggle(g.name)} aria-expanded={expanded}>
         <span className="chev">{expanded ? "▾" : "▸"}</span>
+        <AppIcon name={g.name} exe={exe} />
         <span className="group-name">{g.name}</span>
         <span className="group-count dim">
           {g.count} {plural(g.count, "процесс", "процесса", "процессов")}

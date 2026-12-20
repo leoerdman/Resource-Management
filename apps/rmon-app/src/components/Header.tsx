@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { fmtBytes, PRESSURE_LABEL } from "../format";
+import { fmtBytes, fmtPct, PRESSURE_LABEL } from "../format";
 import type { HistoryPoint, SystemMemory } from "../types";
 import { HistoryChart } from "./HistoryChart";
 
@@ -21,10 +21,17 @@ export const Header = memo(function Header({ system: s, history, takenAt }: Prop
           <span>
             Занято <b>{fmtBytes(s.used)}</b> из {fmtBytes(s.total)}
           </span>
-          <span title={s.swap_total ? `Своп ${fmtBytes(s.swap_used)} из ${fmtBytes(s.swap_total)}` : undefined}>
-            Своп <b>{fmtBytes(s.swap_used)}</b>
+          <span className={s.available_pct < 15 ? "stat-warn" : "dim"} title="Доля свободной и кэшируемой памяти">
+            доступно {fmtPct(s.available_pct)} %
           </span>
-          <span>
+          <span
+            className={s.swap_used > 0 ? "stat-warn" : undefined}
+            title={s.swap_total ? `Своп ${fmtBytes(s.swap_used)} из ${fmtBytes(s.swap_total)}` : "Своп не выделен"}
+          >
+            Своп <b>{fmtBytes(s.swap_used)}</b>
+            {s.swap_total ? <span className="dim"> из {fmtBytes(s.swap_total)}</span> : null}
+          </span>
+          <span title="Сжатая ядром память — раньше неё не дойдёт дело до свопа">
             Сжато <b>{fmtBytes(s.compressed)}</b>
           </span>
         </div>

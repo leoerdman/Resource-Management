@@ -91,6 +91,12 @@ enum Cmd {
         #[arg(long, default_value = "")]
         reason: String,
     },
+    /// История памяти за период (по ленте `timeline.jsonl`, по умолчанию 5 суток).
+    History {
+        /// Сколько часов показать (1…720).
+        #[arg(long, default_value_t = 120)]
+        hours: u32,
+    },
     /// Настройки: где лежат, что действует, какие правила не разобрались.
     Config,
     /// Сторож памяти: в красной зоне сам снимает самый большой прогон.
@@ -151,6 +157,7 @@ fn run(cli: Cli, paint: Paint) -> Result<()> {
         Cmd::Suggest { window, interval } => suggest(json, window, interval, paint),
         Cmd::Why { pid } => why(json, pid, paint),
         Cmd::Kill { pid, confirm, hard, dry_run, reason } => kill(json, pid, confirm, hard, dry_run, reason),
+        Cmd::History { hours } => history(hours, json, paint),
         Cmd::Config => show_config(json),
         Cmd::Guard { action } => guard_cmd(json, action.unwrap_or(GuardCmd::Status), paint),
         Cmd::Mcp => rmon_mcp::serve(),
@@ -378,6 +385,71 @@ fn kill(json: bool, pid: i32, confirm: bool, hard: bool, dry_run: bool, reason: 
     Ok(())
 }
 
+fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
+    let r = rmon_core::timeline::report(hours);
+    if json {
+        return print_json(&r);
+    }
+    let now = r.generated_at;
+    let ago = |ts: u64| duration_human(now.saturating_sub(ts));
+    println!(
+        "{}  ·  записей {}  ·  точек графика {}",
+        paint.bold(&format!("История за {hours} ч")),
+        r.records,
+        r.points.len()
+    );
+    if r.records == 0 {
+        println!("  {}", paint.dim("лента пуста — окно или `rmon guard run` ещё не писали историю"));
+        return Ok(());
+    }
+    println!("\n{}", paint.bold("Эпизоды повышенной нагрузки"));
+    if r.episodes.is_empty() {
+        println!("  {}", paint.dim("нет — давление всё время было нормальным"));
+    }
+    for e in r.episodes.iter().rev().take(10) {
+        let zone = e.zone.as_deref().map(|z| format!(", зона {z}")).unwrap_or_default();
+        let top = e.top_name.as_deref().map(|n| format!(", топ {n} {}", bytes(e.top_mem))).unwrap_or_default();
+        println!(
+            "  {} назад, длился {}: давление {}{}, занято {}, своп {}{}",
+            ago(e.peak_ts),
+            duration_human(e.to.saturating_sub(e.from)),
+            e.pressure.as_str(),
+            zone,
+            bytes(e.peak_used),
+            bytes(e.peak_swap),
+            top
+        );
+    }
+    println!("\n{}", paint.bold("Группы: пик за период"));
+    for g in &r.groups {
+        println!(
+            "  {:>9}  в среднем {:>9}  {:>3} проц.  {} (пик {} назад)",
+            bytes(g.peak_mem),
+            bytes(g.avg_mem),
+            g.max_count,
+            g.name,
+            ago(g.peak_ts)
+        );
+    }
+    println!("\n{}", paint.bold("Процессы: пик за период"));
+    for p in &r.processes {
+        let place = p.cwd.as_deref().map(|c| format!("  [{c}]")).unwrap_or_default();
+        let parent = p.parent.as_deref().map(|q| format!("  ← {q}")).unwrap_or_default();
+        println!(
+            "  {:>7}  {:>9}  {:>5.1}% CPU  {} ({}){}{}  пик {} назад",
+            p.pid,
+            bytes(p.peak_mem),
+            p.max_cpu,
+            p.name,
+            p.group,
+            parent,
+            place,
+            ago(p.peak_ts)
+        );
+    }
+    Ok(())
+}
+
 fn show_config(json: bool) -> Result<()> {
     let path = config::config_file();
     let cfg = Config::load().with_context(|| format!("настройки {}", path.display()))?;
@@ -410,7 +482,12 @@ fn show_config(json: bool) -> Result<()> {
         if path.exists() { "" } else { " (нет — действуют значения по умолчанию)" }
     );
     println!("журнал         {} (хранится {} ч)", config::actions_log().display(), cfg.logs.retention_hours);
-    println!("лента          {}", rmon_core::monitor::timeline_log().display());
+    println!(
+        "лента          {} (хранится {} ч, до {} МБ)",
+        rmon_core::monitor::timeline_log().display(),
+        cfg.logs.retention_hours,
+        cfg.logs.max_mb
+    );
     println!("сторож         {}", guard::runner::events_log().display());
     println!("\n{}", toml::to_string_pretty(&cfg)?);
     if errors.is_empty() {

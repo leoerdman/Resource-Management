@@ -12,6 +12,9 @@ type SortKey = "pid" | "name" | "mem" | "rss" | "growth" | "cpu" | "threads" | "
 
 const POLICY_ORDER = { free: 0, confirm: 1, protected: 2 } as const;
 
+/** Личность процесса: pid переиспользуется, пара с временем старта — нет. */
+const procKey = (r: ProcessRow) => `${r.pid}:${r.started_at}`;
+
 // Numeric/string projection per column; null sorts last regardless of direction.
 const KEY_FN: Record<SortKey, (r: ProcessRow) => number | string | null> = {
   pid: (r) => r.pid,
@@ -67,6 +70,11 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
   const [desc, setDesc] = useState(true);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
+  // Порядок строк закрепляется: пока пользователь целится в «Снять», память и CPU
+  // меняются, и живая сортировка уводила бы строку из-под курсора. Ключ — личность
+  // процесса (pid + время старта): pid переиспользуется, пара — нет.
+  const [frozen, setFrozen] = useState<string[]>([]);
+  const wantFreeze = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
 
@@ -112,6 +120,47 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
     return withKey.map((x) => x.r);
   }, [filtered, sortKey, desc]);
 
+  // Закреплённый порядок: показываем в нём, новые процессы дописываем в конец
+  // в текущем ранговом порядке — так строка не прыгает, но список остаётся полным.
+  const shown = useMemo(() => {
+    if (!frozen.length) return sorted;
+    const byKey = new Map(sorted.map((r) => [procKey(r), r]));
+    const out: ProcessRow[] = [];
+    for (const k of frozen) {
+      const r = byKey.get(k);
+      if (r) out.push(r);
+    }
+    const seen = new Set(frozen);
+    for (const r of sorted) if (!seen.has(procKey(r))) out.push(r);
+    return out;
+  }, [frozen, sorted]);
+
+  // Сдвиг считаем только по верхушке списка: именно её видит пользователь, когда
+  // целится в «Снять». Глубина в сотни строк ничего не говорит о происходящем на экране.
+  const drift = useMemo(() => {
+    if (!frozen.length) return 0;
+    const rank = new Map(sorted.map((r, i) => [procKey(r), i]));
+    let moved = 0;
+    const top = Math.min(shown.length, 30);
+    for (let i = 0; i < top; i++) {
+      const j = rank.get(procKey(shown[i]));
+      if (j !== undefined && Math.abs(j - i) >= 2) moved++;
+    }
+    return moved;
+  }, [frozen, sorted, shown]);
+
+  const refreshOrder = useCallback(() => {
+    wantFreeze.current = true;
+    setFrozen([]);
+  }, []);
+
+  useEffect(() => {
+    if (wantFreeze.current && sorted.length) {
+      wantFreeze.current = false;
+      setFrozen(sorted.map(procKey));
+    }
+  }, [sorted]);
+
   const totalMem = useMemo(() => filtered.reduce((a, r) => a + (r.footprint ?? r.rss), 0), [filtered]);
 
   const onSort = useCallback(
@@ -121,15 +170,16 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
         setSortKey(key);
         setDesc(key !== "name" && key !== "state");
       }
+      refreshOrder();
     },
-    [sortKey],
+    [sortKey, refreshOrder],
   );
 
   // Hand-written windowing: only rows in view (+ overscan) are mounted.
-  const n = sorted.length;
+  const n = shown.length;
   const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const end = Math.min(n, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN);
-  const visible = sorted.slice(start, end);
+  const visible = shown.slice(start, end);
 
   return (
     <div className="procs">
@@ -148,6 +198,7 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
           }}
           onChange={(e) => {
             setFilter(e.target.value);
+            refreshOrder();
             scrollRef.current?.scrollTo({ top: 0 });
           }}
           spellCheck={false}
@@ -156,6 +207,11 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
         <span className="dim">
           {q ? `${n} из ${processes.length}` : n} {plural(n, "процесс", "процесса", "процессов")} · {fmtBytes(totalMem)}
         </span>
+        {drift > 0 && (
+          <button className="btn drift-btn" onClick={refreshOrder} title="Порядок закреплён, чтобы строки не уезжали из-под курсора">
+            Порядок закреплён · сдвинулось {drift} — обновить
+          </button>
+        )}
       </div>
       <div className="ptable" ref={scrollRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
         <div className="prow phead" role="row">
@@ -175,7 +231,7 @@ export const ProcessesTab = memo(function ProcessesTab({ processes, now, onKill,
         <div className="pbody" style={{ height: n * ROW_H }}>
           <div style={{ transform: `translateY(${start * ROW_H}px)` }}>
             {visible.map((r) => (
-              <Row key={r.pid} r={r} now={now} onKill={onKill} onOpen={onOpen} />
+              <Row key={procKey(r)} r={r} now={now} onKill={onKill} onOpen={onOpen} />
             ))}
           </div>
         </div>

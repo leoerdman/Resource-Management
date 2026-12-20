@@ -262,12 +262,13 @@ impl Monitor {
             self.growth = growth_rates(&self.history);
         }
         self.refresh_static_info(&snap);
+        let processes = snap.processes.iter().map(|p| self.row(p)).collect();
         let dashboard = Dashboard {
             taken_at: snap.taken_at,
             system: snap.system,
             history: self.chart.iter().cloned().collect(),
             groups: app_groups(&snap),
-            processes: snap.processes.iter().map(|p| self.row(p)).collect(),
+            processes,
             suspects: self.suspects.clone(),
         };
         Ok(Tick { dashboard, snapshot: snap, analyzed })
@@ -277,6 +278,7 @@ impl Monitor {
         let alive: std::collections::HashSet<(i32, u64)> =
             snap.processes.iter().map(|p| (p.pid, p.started_at)).collect();
         self.cwds.retain(|k, _| alive.contains(k));
+        self.policies.retain(|k, _| alive.contains(k));
         for p in snap.processes.iter().filter(|p| is_dev(&p.name)) {
             let key = (p.pid, p.started_at);
             if !self.cwds.contains_key(&key) {
@@ -286,7 +288,17 @@ impl Monitor {
         }
     }
 
-    fn row(&self, p: &ProcessInfo) -> ProcessRow {
+    fn row(&mut self, p: &ProcessInfo) -> ProcessRow {
+        let generation = config::generation();
+        let key = (p.pid, p.started_at);
+        let policy = match self.policies.get(&key) {
+            Some((cached_gen, pol)) if *cached_gen == generation => pol.clone(),
+            _ => {
+                let pol = policy_for(p);
+                self.policies.insert(key, (generation, pol.clone()));
+                pol
+            }
+        };
         ProcessRow {
             pid: p.pid,
             ppid: p.ppid,
@@ -303,8 +315,25 @@ impl Monitor {
             app_group: p.app_group.clone(),
             cwd: self.cwds.get(&(p.pid, p.started_at)).cloned().flatten(),
             growth_per_min: self.growth.get(&(p.pid, p.started_at)).copied(),
-            policy: self.policies.get(&(p.pid, p.started_at)).map_or_else(|| policy_for(p), |(_, pol)| pol.clone()),
+            policy,
         }
+    }
+
+    /// Собрать строку ленты состояния: топ процессов с рабочими каталогами и метриками машины.
+    fn timeline_line(&mut self, d: &Dashboard, snap: &Snapshot, guard: Option<&GuardHandle>) -> String {
+        let mut top: Vec<&ProcessInfo> = snap.processes.iter().collect();
+        top.sort_by_key(|p| std::cmp::Reverse(p.reclaim()));
+        top.truncate(crate::timeline::TOP_RECORD);
+        for p in &top {
+            let key = (p.pid, p.started_at);
+            if !self.cwds.contains_key(&key) {
+                let cwd = self.collector.cwd(p.pid).ok().flatten();
+                self.cwds.insert(key, cwd);
+            }
+        }
+        let host = self.collector.host_stats();
+        let brief = guard.map(|g| g.brief());
+        crate::timeline::encode_record(d, snap, &top, &self.cwds, host, brief.as_ref())
     }
 
     /// Подробности процесса по итогу шага (для разовых прогонов, например `rmon why`).
@@ -416,42 +445,7 @@ pub struct ProcessDetails {
 
 /// Лента состояния: что было с памятью и кто её занимал — для разбора задним числом.
 pub fn timeline_log() -> std::path::PathBuf {
-    config::log_dir().join("timeline.jsonl")
-}
-
-fn write_timeline(d: &Dashboard, snap: &Snapshot, guard: Option<&GuardHandle>) {
-    let mut top: Vec<&ProcessInfo> = snap.processes.iter().collect();
-    top.sort_by_key(|p| std::cmp::Reverse(p.reclaim()));
-    let top: Vec<serde_json::Value> = top
-        .iter()
-        .take(8)
-        .map(|p| serde_json::json!({ "pid": p.pid, "name": p.name, "mem": p.reclaim(), "cmd": short_cmd(p) }))
-        .collect();
-    let suspects: Vec<serde_json::Value> = d
-        .suspects
-        .iter()
-        .take(5)
-        .map(|s| serde_json::json!({ "pid": s.pid, "kind": s.kind, "reclaim": s.reclaim, "reason": s.reason }))
-        .collect();
-    let guard = guard.map(|g| {
-        let st = g.status();
-        serde_json::json!({ "mode": st.mode, "zone": st.zone, "why": st.zone_why, "red_for_secs": st.red_for_secs })
-    });
-    let m = &d.system;
-    let line = serde_json::json!({
-        "ts": d.taken_at,
-        "pressure": m.pressure,
-        "available_pct": m.available_pct,
-        "used": m.used,
-        "swap_used": m.swap_used,
-        "compressed": m.compressed,
-        "top": top,
-        "suspects": suspects,
-        "guard": guard,
-    });
-    if let Err(e) = crate::journal::append_retained(&timeline_log(), &line.to_string()) {
-        eprintln!("rmon: лента состояния: {e}");
-    }
+    crate::timeline::log_path()
 }
 
 /// Ряды памяти процессов: (pid, started_at) → [(t, bytes)].
@@ -472,7 +466,7 @@ type Listener = Box<dyn Fn(&Arc<Dashboard>) + Send + Sync>;
 #[derive(Clone)]
 pub struct MonitorHandle {
     published: Arc<RwLock<Published>>,
-    listener: Arc<Listener>,
+    notifications: Arc<Mailbox>,
     guard: Option<GuardHandle>,
     thresholds: Arc<RwLock<Thresholds>>,
     /// Шаг сбора, мс — меняется на лету ([`MonitorHandle::set_tick`]).
@@ -602,7 +596,7 @@ impl MonitorHandle {
             })
         };
         if let Some(d) = updated {
-            (self.listener)(&d);
+            self.notifications.publish(d);
         }
     }
 }
@@ -625,20 +619,76 @@ pub fn spawn_guarded(
     start(cfg, Arc::new(Box::new(on_update) as Listener), Some(guard))
 }
 
+/// Последняя сводка для слушателя: медленный слушатель (окно/AppKit) не тормозит монитор.
+#[derive(Default)]
+struct Mailbox {
+    slot: std::sync::Mutex<Option<Arc<Dashboard>>>,
+    ready: std::sync::Condvar,
+}
+
+impl Mailbox {
+    fn publish(&self, d: Arc<Dashboard>) {
+        *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
+        self.ready.notify_one();
+    }
+
+    fn take(&self) -> Arc<Dashboard> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(d) = slot.take() {
+                return d;
+            }
+            slot = self.ready.wait(slot).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
 fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>) -> Result<MonitorHandle> {
     let mut monitor = Monitor::new(cfg)?;
+    // Слушатель — в своём потоке: зависший WebView/AppKit не останавливает сбор и сторожа.
+    let mailbox = Arc::new(Mailbox::default());
     let handle = MonitorHandle {
         published: Arc::default(),
-        listener,
+        notifications: mailbox.clone(),
         guard,
         thresholds: monitor.thresholds.clone(),
         tick_ms: Arc::new(std::sync::atomic::AtomicU64::new(monitor.cfg.tick.as_millis() as u64)),
     };
     let worker = handle.clone();
+    let notify_mailbox = mailbox.clone();
+    std::thread::Builder::new()
+        .name("rmon-notify".into())
+        .spawn(move || {
+            loop {
+                let d = notify_mailbox.take();
+                (listener)(&d);
+            }
+        })
+        .map_err(|e| Error::Syscall { call: "thread::spawn", source: e })?;
+    // Запись ленты и её чистка — в отдельном потоке с ограниченной очередью: при шторме
+    // памяти и медленном диске монитор и сторож не ждут I/O.
+    let timeline_tx = if monitor.cfg.timeline {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<String>(16);
+        let path = crate::timeline::log_path();
+        std::thread::Builder::new()
+            .name("rmon-timeline".into())
+            .spawn(move || {
+                for line in rx {
+                    if let Err(e) = crate::journal::append_retained(&path, &line) {
+                        eprintln!("rmon: лента состояния: {e}");
+                    }
+                }
+            })
+            .map_err(|e| Error::Syscall { call: "thread::spawn", source: e })?;
+        Some(tx)
+    } else {
+        None
+    };
     std::thread::Builder::new()
         .name("rmon-monitor".into())
         .spawn(move || {
             let mut last_timeline = 0u64;
+            let mut dropped_lines = 0u64;
             loop {
                 let started = Instant::now();
                 match monitor.tick() {
@@ -654,18 +704,34 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
                             published.dashboard = Some(dashboard.clone());
                             published.snapshot = Some(snapshot.clone());
                         }
+                        // Сторож получает снимок раньше всех остальных потребителей.
+                        if let Some(g) = &worker.guard {
+                            g.feed(snapshot.clone());
+                        }
                         let every = config::global().logs.timeline_every_secs;
+                        // При повышенном давлении пишем чаще: не реже раза в 10 с.
+                        let step = if dashboard.system.pressure != Pressure::Normal { every.min(10) } else { every };
                         if monitor.cfg.timeline
                             && every > 0
-                            && dashboard.taken_at.saturating_sub(last_timeline) >= every
+                            && dashboard.taken_at.saturating_sub(last_timeline) >= step
                         {
                             last_timeline = dashboard.taken_at;
-                            write_timeline(&dashboard, &snapshot, worker.guard.as_ref());
+                            if let Some(tx) = &timeline_tx {
+                                let line = monitor.timeline_line(&dashboard, &snapshot, worker.guard.as_ref());
+                                match tx.try_send(line) {
+                                    Ok(()) => {
+                                        if dropped_lines > 0 {
+                                            eprintln!(
+                                                "rmon: лента состояния: писатель не успевал, пропущено записей: {dropped_lines}"
+                                            );
+                                            dropped_lines = 0;
+                                        }
+                                    }
+                                    Err(_) => dropped_lines += 1,
+                                }
+                            }
                         }
-                        if let Some(g) = &worker.guard {
-                            g.feed(snapshot);
-                        }
-                        (worker.listener)(&dashboard);
+                        mailbox.publish(dashboard);
                     }
                     Err(e) => eprintln!("rmon: снимок не удался: {e}"),
                 }

@@ -4,6 +4,12 @@
 export type { AppGroup } from "./bindings/AppGroup";
 export type { Dashboard } from "./bindings/Dashboard";
 export type { HistoryPoint } from "./bindings/HistoryPoint";
+export type { HistoryEpisode } from "./bindings/HistoryEpisode";
+export type { HistoryGroup } from "./bindings/HistoryGroup";
+export type { HistoryPeak } from "./bindings/HistoryPeak";
+export type { HistoryProcess } from "./bindings/HistoryProcess";
+export type { HistoryReport } from "./bindings/HistoryReport";
+export type { HistorySample } from "./bindings/HistorySample";
 export type { JournalEntry } from "./bindings/JournalEntry";
 export type { JournalSource } from "./bindings/JournalSource";
 export type { KillOutcome } from "./bindings/KillOutcome";

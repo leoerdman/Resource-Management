@@ -31,13 +31,19 @@ export const HistoryChart = memo(function HistoryChart({ history, total, now }: 
     const y = (v: number) => H - (v / max) * H;
     let used = "";
     let swap = "";
+    let compressed = "";
     for (let i = 0; i < history.length; i++) {
       const p = history[i];
       const cmd = i ? "L" : "M";
       const xs = x(p.t).toFixed(1);
       used += `${cmd}${xs} ${y(p.used).toFixed(1)}`;
       swap += `${cmd}${xs} ${y(p.swap_used).toFixed(1)}`;
+      compressed += `${cmd}${xs} ${y(p.compressed).toFixed(1)}`;
     }
+    // Площадь под «занято» — линия читается как уровень, а не как график без опоры.
+    const usedArea = history.length
+      ? `${used}L${x(history[history.length - 1].t).toFixed(1)} ${H}L${x(history[0].t).toFixed(1)} ${H}Z`
+      : "";
     // Merge consecutive non-normal points into bands; each point covers until the next one.
     const bands: Band[] = [];
     for (let i = 0; i < history.length; i++) {
@@ -49,7 +55,7 @@ export const HistoryChart = memo(function HistoryChart({ history, total, now }: 
       if (last && last.p === p.pressure && Math.abs(last.x + last.w - x1) < 0.01) last.w = x2 - last.x;
       else bands.push({ x: x1, w: x2 - x1, p: p.pressure });
     }
-    return { max, used, swap, bands, x };
+    return { max, used, swap, compressed, usedArea, bands, x, y, totalLine: max > total ? y(total) : null };
   }, [history, total, t0, now]);
 
   const onMove = (e: MouseEvent) => {
@@ -76,14 +82,33 @@ export const HistoryChart = memo(function HistoryChart({ history, total, now }: 
     <div className="chart">
       <div className="chart-box" ref={boxRef} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-label="История памяти за 15 минут">
+          <defs>
+            <linearGradient id="used-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" className="fill-used-a" />
+              <stop offset="100%" className="fill-used-b" />
+            </linearGradient>
+          </defs>
           {geo.bands.map((b, i) => (
             <rect key={i} x={b.x} y={0} width={b.w} height={H} className={`band band-${b.p}`} />
           ))}
           {[0.25, 0.5, 0.75].map((f) => (
             <line key={f} x1={0} x2={W} y1={H * f} y2={H * f} className="grid" />
           ))}
+          {geo.totalLine != null && (
+            <line x1={0} x2={W} y1={geo.totalLine} y2={geo.totalLine} className="grid grid-total" />
+          )}
+          {geo.usedArea && <path d={geo.usedArea} fill="url(#used-fill)" stroke="none" />}
+          <path d={geo.compressed} className="line line-compressed" />
           <path d={geo.swap} className="line line-swap" />
           <path d={geo.used} className="line line-used" />
+          {history.length > 0 && (
+            <circle
+              cx={geo.x(history[history.length - 1].t)}
+              cy={geo.y(history[history.length - 1].used)}
+              r={3}
+              className="dot-now"
+            />
+          )}
         </svg>
         <span className="axis axis-top">{fmtBytes(geo.max)}</span>
         <span className="axis axis-mid">{fmtBytes(geo.max / 2)}</span>
@@ -116,6 +141,10 @@ export const HistoryChart = memo(function HistoryChart({ history, total, now }: 
         <span>
           <i className="sw sw-swap" />
           Своп
+        </span>
+        <span>
+          <i className="sw sw-compressed" />
+          Сжато
         </span>
         <span>
           <i className="sw band-warning" />

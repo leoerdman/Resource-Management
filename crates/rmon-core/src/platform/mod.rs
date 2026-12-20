@@ -10,7 +10,7 @@ use ts_rs::TS;
 #[cfg(not(target_os = "macos"))]
 use crate::error::Error;
 use crate::error::Result;
-use crate::model::{ProcessInfo, SystemMemory};
+use crate::model::{HostStats, ProcessInfo, SystemMemory};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -75,6 +75,11 @@ pub trait Platform: Send {
     /// Рабочий каталог процесса; `None`, если нет прав или ОС не отдаёт.
     fn cwd(&mut self, _pid: i32) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Нагрузка, диск и время с загрузки — для ленты истории (не на каждом тике).
+    fn host_stats(&self) -> HostStats {
+        HostStats::default()
     }
 }
 

@@ -4,6 +4,8 @@
 import type { Backend } from "./api";
 import { cmdHint, fmtAge, fmtBytes, fmtGrowth, plural } from "./format";
 import { createMockGuard } from "./mockGuard";
+import { synthesizeHistoryReport, type HistoryGroupSeed, type HistoryProcSeed } from "./mockHistory";
+import { mulberry32 } from "./random";
 import type {
   AppGroup,
   HistoryPoint,
@@ -30,16 +32,6 @@ const HISTORY_S = 15 * 60;
 const USER_UID = 501;
 
 // Deterministic RNG so the fake machine looks the same on every reload.
-function mulberry32(seed: number) {
-  let a = seed;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const rnd = mulberry32(20261120);
 const between = (lo: number, hi: number) => lo + rnd() * (hi - lo);
 const pick = <T,>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)];
@@ -512,6 +504,47 @@ async function kill(a: KillArgs): Promise<KillOutcome> {
   return { pid: p.pid, name: p.name, signal: "SIGTERM", exited: true, reclaimed, dry_run: false, message };
 }
 
+const HISTORY_PROC_SEEDS: HistoryProcSeed[] = (() => {
+  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  const candidates = procs
+    .filter((p) => p.uid === USER_UID && p.name !== "rmon-app" && p.state !== "zombie" && p.mem >= 25 * MB)
+    .slice()
+    .sort((a, b) => b.mem - a.mem);
+  const chosen: MockProc[] = [];
+  const perGroup = new Map<string, number>();
+  for (const p of candidates) {
+    const cap = p.app_group === "node" ? 4 : p.app_group === "Google Chrome" ? 3 : 2;
+    const n = perGroup.get(p.app_group) ?? 0;
+    if (n >= cap) continue;
+    perGroup.set(p.app_group, n + 1);
+    chosen.push(p);
+    if (chosen.length >= 18) break;
+  }
+  return chosen.map((p) => ({
+    pid: p.pid,
+    name: p.name,
+    group: p.app_group,
+    parent: byPid.get(p.ppid)?.name ?? null,
+    cwd: p.cwd,
+    cmd: cmdOf(p),
+    mem: Math.round(p.mem),
+    cpuBase: p.cpuBase,
+    started_at: p.started_at,
+  }));
+})();
+
+const HISTORY_GROUP_SEEDS: HistoryGroupSeed[] = (() => {
+  const groups = new Map<string, HistoryGroupSeed>();
+  for (const p of procs) {
+    if (p.uid !== USER_UID || p.name === "rmon-app") continue;
+    let g = groups.get(p.app_group);
+    if (!g) groups.set(p.app_group, (g = { name: p.app_group, mem: 0, count: 0 }));
+    g.mem += p.mem;
+    g.count++;
+  }
+  return [...groups.values()].sort((a, b) => b.mem - a.mem).slice(0, 8);
+})();
+
 export function createMockBackend(): Backend {
   return {
     subscribe: async (cb) => {
@@ -532,6 +565,12 @@ export function createMockBackend(): Backend {
       await delay(150);
       return journal.slice();
     },
+    readHistory: async (hours) => {
+      await delay(180);
+      return synthesizeHistoryReport(hours, { totalMemory: TOTAL, processes: HISTORY_PROC_SEEDS, groups: HISTORY_GROUP_SEEDS });
+    },
+    // В браузере бандлов нет — значки остаются монограммами, как и задумано.
+    appIcon: async () => null,
     killMany: async (targets, confirm, reason) => {
       const out = await Promise.all(
         targets.map(([pid, startedAt]) =>

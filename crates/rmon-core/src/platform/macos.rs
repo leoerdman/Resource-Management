@@ -8,8 +8,8 @@ use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
 
 use crate::error::{Error, Result};
-use crate::group::app_group;
-use crate::model::{Pressure, ProcState, ProcessInfo, SystemMemory, VmCounters};
+use crate::group::app_group_with_args;
+use crate::model::{HostStats, Pressure, ProcState, ProcessInfo, SystemMemory, VmCounters};
 use crate::platform::{Platform, ProcessSample, Signal};
 
 /// Платформа macOS.
@@ -60,7 +60,7 @@ impl MacOsPlatform {
                 let name = proc_name(pid).unwrap_or_else(|| id.name.clone());
                 let exe = proc_path(pid);
                 let args = proc_args(pid);
-                let app_group = app_group(&name, exe.as_deref());
+                let app_group = app_group_with_args(&name, exe.as_deref(), &args);
                 let st = Static { name, exe, args, app_group };
                 self.cache.insert(key, st.clone());
                 st
@@ -215,6 +215,16 @@ impl Platform for MacOsPlatform {
         Ok(cstr(info.pvi_cdir.vip_path.as_flattened()))
     }
 
+    fn host_stats(&self) -> HostStats {
+        let mut loads = [0.0f64; 3];
+        // SAFETY: буфер на 3 значения f64; getloadavg пишет не больше запрошенного.
+        let n = unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) };
+        let (load1, load5, load15) =
+            if n >= 1 { (loads[0] as f32, loads[1] as f32, loads[2] as f32) } else { (0.0, 0.0, 0.0) };
+        let (disk_free, disk_total) = disk_space();
+        HostStats { load1, load5, load15, disk_free, disk_total, uptime_secs: uptime_secs() }
+    }
+
     fn alive(&mut self, pid: i32) -> Result<bool> {
         // SAFETY: сигнал 0 ничего не посылает, только проверяет существование.
         if unsafe { libc::kill(pid, 0) } == 0 {
@@ -223,6 +233,40 @@ impl Platform for MacOsPlatform {
         }
         Ok(std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
     }
+}
+
+/// Свободно и всего на диске данных (фолбэк — корень).
+fn disk_space() -> (u64, u64) {
+    for path in ["/System/Volumes/Data", "/"] {
+        let Ok(cpath) = std::ffi::CString::new(path) else { continue };
+        let mut st = MaybeUninit::<libc::statfs>::zeroed();
+        // SAFETY: C-строка жива на время вызова, буфер нужного размера.
+        let rc = unsafe { libc::statfs(cpath.as_ptr(), st.as_mut_ptr()) };
+        if rc == 0 {
+            // SAFETY: rc == 0 — структура заполнена ядром.
+            let st = unsafe { st.assume_init() };
+            let total = st.f_blocks.saturating_mul(u64::from(st.f_bsize));
+            let free = st.f_bavail.saturating_mul(u64::from(st.f_bsize));
+            if total > 0 {
+                return (free, total);
+            }
+        }
+    }
+    (0, 0)
+}
+
+fn uptime_secs() -> u64 {
+    let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    let mut tv = MaybeUninit::<libc::timeval>::zeroed();
+    let mut size = size_of::<libc::timeval>();
+    // SAFETY: mib из двух элементов; size — размер timeval.
+    let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, tv.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if rc != 0 || (size as usize) < size_of::<libc::timeval>() {
+        return 0;
+    }
+    // SAFETY: sysctl заполнил timeval.
+    let boot = unsafe { tv.assume_init() }.tv_sec.max(0) as u64;
+    crate::collect::unix_now().saturating_sub(boot)
 }
 
 fn list_pids() -> Result<Vec<i32>> {

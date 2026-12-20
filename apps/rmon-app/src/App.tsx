@@ -8,19 +8,21 @@ import { SuspectsTab } from "./components/SuspectsTab";
 import { AppsTab } from "./components/AppsTab";
 import { ProcessesTab } from "./components/ProcessesTab";
 import { JournalTab } from "./components/JournalTab";
+import { HistoryTab } from "./components/HistoryTab";
 import { KillDialog, type KillRequest, type KillResult } from "./components/KillDialog";
 import { DetailsDrawer } from "./components/DetailsDrawer";
 import { Toasts, type Toast } from "./components/Toasts";
 import { GuardTab } from "./components/GuardTab";
 import { SettingsTab } from "./components/SettingsTab";
 
-type Tab = "suspects" | "apps" | "procs" | "journal" | "guard" | "settings";
+type Tab = "suspects" | "apps" | "procs" | "journal" | "history" | "guard" | "settings";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "suspects", label: "Подозреваемые" },
   { id: "apps", label: "Приложения" },
   { id: "procs", label: "Процессы" },
   { id: "journal", label: "Журнал" },
+  { id: "history", label: "История" },
   { id: "guard", label: "Сторож" },
   { id: "settings", label: "Настройки" },
 ];
@@ -90,7 +92,7 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard: ⌘F → filter in «Процессы», ⌘, → «Настройки», 1–6 → tabs.
+  // Keyboard: ⌘F → filter in «Процессы», ⌘, → «Настройки», 1–7 → tabs.
   const modalOpen = killReq != null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -107,7 +109,7 @@ export default function App() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
-      const i = ["1", "2", "3", "4", "5", "6"].indexOf(e.key);
+      const i = ["1", "2", "3", "4", "5", "6", "7"].indexOf(e.key);
       if (i >= 0) setTab(TABS[i].id);
     };
     window.addEventListener("keydown", onKey);
@@ -183,6 +185,7 @@ export default function App() {
           <ProcessesTab processes={dash.processes} now={dash.taken_at} onKill={onKill} onOpen={onOpen} focusSignal={filterFocus} />
         )}
         {tab === "journal" && <JournalTab />}
+        {tab === "history" && <HistoryTab />}
         {tab === "guard" && <GuardTab onToast={pushToast} />}
         {tab === "settings" && <SettingsTab onToast={pushToast} onOpenGuard={() => setTab("guard")} />}
       </main>

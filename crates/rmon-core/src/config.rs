@@ -22,6 +22,11 @@
 //! [guard.orphans]               # автоочистка сирот в простое
 //! enabled = true
 //! idle_mins = 5
+//!
+//! [logs]                        # журналы (по умолчанию — 5 дней)
+//! retention_hours = 120
+//! max_mb = 256
+//! timeline_every_secs = 60
 //! ```
 //!
 //! Конфиг может только ужесточить политику: сделать процесс `Free` из него нельзя.
@@ -91,21 +96,22 @@ pub struct Config {
 }
 
 /// Журналы (секция `[logs]`): все журналы rmon хранятся по времени, а не по размеру —
-/// чтобы разбор «почему сторож не снял» был возможен и через сутки.
+/// чтобы разбор «почему сторож не снял» был возможен и через несколько суток.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LogsConfig {
-    /// Сколько часов хранить записи (не меньше 1).
+    /// Сколько часов хранить записи (не меньше 1). По умолчанию 120 — пять суток.
     pub retention_hours: u64,
     /// Страховочный предел размера одного журнала, МБ: при превышении отбрасываются самые старые записи.
     pub max_mb: u64,
     /// Писать ленту состояния (`timeline.jsonl`) раз в столько секунд; 0 — не писать.
+    /// При повышенном давлении лента пишется чаще (не реже раза в 10 с).
     pub timeline_every_secs: u64,
 }
 
 impl Default for LogsConfig {
     fn default() -> Self {
-        Self { retention_hours: 24, max_mb: 64, timeline_every_secs: 60 }
+        Self { retention_hours: 5 * 24, max_mb: 256, timeline_every_secs: 60 }
     }
 }
 

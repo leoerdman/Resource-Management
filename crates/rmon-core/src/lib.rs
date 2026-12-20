@@ -23,6 +23,7 @@ pub mod monitor;
 pub mod platform;
 pub mod policy;
 pub mod settings;
+pub mod timeline;
 
 pub use error::{Error, Result};
 pub use model::{AppGroup, Pressure, ProcState, ProcessInfo, Snapshot, SystemMemory, VmCounters};

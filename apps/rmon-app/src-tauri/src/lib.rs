@@ -8,6 +8,8 @@
 //! - события сторожа с `notice` становятся системными уведомлениями;
 //! - автозапуск следует `[app] autostart` из `config.toml` — файл остаётся источником истины.
 
+mod icons;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -347,6 +349,23 @@ async fn read_journal() -> Vec<JournalEntry> {
     tauri::async_runtime::spawn_blocking(|| journal::read_recent(300)).await.unwrap_or_default()
 }
 
+/// История памяти за период (по умолчанию 5 суток): график, эпизоды, группы, процессы, пики.
+#[tauri::command]
+async fn read_history(hours: Option<u32>) -> Result<rmon_core::timeline::HistoryReport, String> {
+    tauri::async_runtime::spawn_blocking(move || rmon_core::timeline::report(hours.unwrap_or(120)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Настоящий значок приложения по пути его бинарника; `None` — рисовать монограмму.
+#[tauri::command]
+async fn app_icon(exe: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || icons::icon_data_url(&exe))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Состояние сторожа.
 #[tauri::command]
 fn guard_status(state: tauri::State<'_, AppState>) -> Result<GuardStatus, String> {
@@ -416,6 +435,8 @@ pub fn run() {
             kill_process,
             kill_processes,
             read_journal,
+            read_history,
+            app_icon,
             guard_status,
             get_settings,
             save_settings,
