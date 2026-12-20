@@ -450,42 +450,85 @@ fn guard_status(state: tauri::State<'_, AppState>) -> Result<GuardStatus, String
 }
 
 /// Настройки из `config.toml`; `autostart` — как в системе сейчас.
+/// Чтение файла и запрос автозапуска (launchctl) — вне главного потока.
 #[tauri::command]
-fn get_settings(app: AppHandle) -> Result<Settings, String> {
-    let mut s = Settings::current().map_err(|e| e.to_string())?;
-    if let Ok(on) = app.autolaunch().is_enabled() {
-        s.app.autostart = on;
+async fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    match tauri::async_runtime::spawn_blocking(move || -> Result<Settings, String> {
+        let mut s = Settings::current().map_err(|e| e.to_string())?;
+        if let Ok(on) = app.autolaunch().is_enabled() {
+            s.app.autostart = on;
+        }
+        Ok(s)
+    })
+    .await
+    {
+        Ok(Ok(s)) => Ok(s),
+        Ok(Err(e)) => {
+            eprintln!("rmon: настройки не прочитаны: {e}");
+            Err(e)
+        }
+        Err(e) => {
+            eprintln!("rmon: настройки: {e}");
+            Err(e.to_string())
+        }
     }
-    Ok(s)
 }
 
 /// Сохранить настройки и применить их сразу: сторож, пороги, значок, автозапуск.
+/// Запись файла и переключение автозапуска — вне главного потока.
 #[tauri::command]
-fn save_settings(app: AppHandle, state: tauri::State<'_, AppState>, settings: Settings) -> Result<Settings, String> {
-    let cfg: Config = settings::save(&settings)?;
-    rmon_core::config::set_global(cfg.clone());
+async fn save_settings(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    settings: Settings,
+) -> Result<Settings, String> {
     let m = state.monitor()?;
+    let app_for_sync = app.clone();
+    let cfg: Config = match tauri::async_runtime::spawn_blocking(move || -> Result<Config, String> {
+        let cfg: Config = settings::save(&settings)?;
+        rmon_core::config::set_global(cfg.clone());
+        sync_autostart(&app_for_sync, cfg.app.autostart)?;
+        Ok(cfg)
+    })
+    .await
+    {
+        Ok(Ok(cfg)) => cfg,
+        Ok(Err(e)) => {
+            eprintln!("rmon: настройки не сохранены: {e}");
+            return Err(e);
+        }
+        Err(e) => {
+            eprintln!("rmon: настройки: {e}");
+            return Err(e.to_string());
+        }
+    };
     m.set_thresholds(cfg.thresholds.clone());
     if let Some(g) = m.guard() {
         g.reload();
     }
-    sync_autostart(&app, cfg.app.autostart)?;
     if let Some(d) = m.dashboard() {
         // Сбросить кэш значка, чтобы заголовок появился/исчез сразу.
         state.tray.lock().unwrap_or_else(|e| e.into_inner()).title = Some(String::from("\u{0}"));
         update_tray(&app, &state, Some(&d));
     }
-    get_settings(app)
+    get_settings(app).await
 }
 
 /// Открыть `config.toml` в редакторе по умолчанию (списки правил редактируются там).
 #[tauri::command]
 fn open_config() -> Result<(), String> {
     let path = rmon_core::config::config_file();
-    if !path.exists() {
-        settings::write_validated(&path, "# Настройки Resource Monitor (rmon). Справка: docs/SPEC.md\n")?;
+    if !path.exists()
+        && let Err(e) = settings::write_validated(&path, "# Настройки Resource Monitor (rmon). Справка: docs/SPEC.md\n")
+    {
+        eprintln!("rmon: конфиг не создан: {e}");
+        return Err(e);
     }
-    open_path(&path)
+    if let Err(e) = open_path(&path) {
+        eprintln!("rmon: конфиг не открыт: {e}");
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn open_path(path: &std::path::Path) -> Result<(), String> {
@@ -520,6 +563,7 @@ pub fn run() {
             open_config,
         ])
         .setup(|app| {
+            eprintln!("rmon: старт Resource Monitor {}", app.package_info().version);
             let handle = app.handle().clone();
             TrayIconBuilder::with_id("main")
                 .icon(tray_template())
