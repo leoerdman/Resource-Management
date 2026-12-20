@@ -1928,6 +1928,8 @@ code {
   list-style: none;
   font-size: 12px;
   white-space: normal;
+  /* Полная строка, а не ячейка таблицы — разделитель слева не нужен. */
+  border-left: 0;
 }
 .btn-link {
   align-self: flex-start;
