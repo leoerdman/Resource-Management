@@ -10,10 +10,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 /// Потолок кэша значков: в памяти и на диске держим не больше этого числа записей.
 const CACHE_MAX_ENTRIES: usize = 256;
+
+/// Счётчик для уникального имени временного файла на каждый вызов [`build`].
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Временный файл в каталоге кэша; удаляется при выходе из любого пути `build`
+/// (успех, провал `sips`, ошибка чтения).
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 /// Готовые data URL в памяти (FIFO с вытеснением): окно спрашивает значок группы на каждое обновление.
 struct Memo {
@@ -97,30 +111,40 @@ fn cache_dir() -> Option<PathBuf> {
 
 fn build(bundle: &Path, key: &str) -> Option<String> {
     let dir = cache_dir()?;
+    build_into(&dir, bundle, key)
+}
+
+fn build_into(dir: &Path, bundle: &Path, key: &str) -> Option<String> {
     let cached = dir.join(format!("{key}.txt"));
     if let Ok(text) = fs::read_to_string(&cached) {
         return (!text.is_empty()).then_some(text);
     }
 
     let icns = best_icns(bundle)?;
-    fs::create_dir_all(&dir).ok()?;
-    let png = dir.join(format!("{key}.png"));
+    fs::create_dir_all(dir).ok()?;
+    // Уникальное имя на каждый вызов: два параллельных `build` одного ключа
+    // не делят один промежуточный файл и не удаляют его друг у друга.
+    let unique = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let png = TempFile(dir.join(format!("{key}.{}.{}.png", std::process::id(), unique)));
     let ok = Command::new("/usr/bin/sips")
         .args(["-s", "format", "png", "-Z", "64"])
         .arg(&icns)
         .arg("--out")
-        .arg(&png)
+        .arg(&png.0)
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
     if !ok {
         return None;
     }
-    let bytes = fs::read(&png).ok()?;
-    let _ = fs::remove_file(&png);
+    let bytes = fs::read(&png.0).ok()?;
     let url = format!("data:image/png;base64,{}", base64(&bytes));
-    let _ = fs::write(&cached, &url);
-    prune_cache(&dir);
+    // Итоговый `.txt` — атомарно: временный файл + rename, чтобы параллельный
+    // читатель не увидел оборванную запись.
+    let tmp_txt = TempFile(dir.join(format!("{key}.{}.{}.tmp", std::process::id(), unique)));
+    fs::write(&tmp_txt.0, &url).ok()?;
+    fs::rename(&tmp_txt.0, &cached).ok()?;
+    prune_cache(dir);
     Some(url)
 }
 
@@ -266,6 +290,64 @@ mod tests {
         }
         assert_eq!(txt, CACHE_MAX_ENTRIES);
         assert_eq!(png, 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_file_removed_on_drop() {
+        let dir = std::env::temp_dir().join(format!("rmon-icons-drop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.png");
+        fs::write(&p, "bytes").unwrap();
+        {
+            let _t = TempFile(p.clone());
+            assert!(p.exists());
+        }
+        assert!(!p.exists(), "Drop должен удалить временный файл");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn build_into_failure_leaves_no_png() {
+        let dir = std::env::temp_dir().join(format!("rmon-icons-build-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let bundle = dir.join("Bogus.app");
+        fs::create_dir_all(bundle.join("Contents/Resources")).unwrap();
+        fs::write(bundle.join("Contents/Resources/Bogus.icns"), b"not-an-icns").unwrap();
+        assert_eq!(build_into(&dir, &bundle, "Bogus-123"), None);
+        let leftover = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| matches!(e.path().extension().and_then(|e| e.to_str()), Some("png") | Some("tmp")));
+        assert!(!leftover, "провал конвертации не должен оставлять .png/.tmp");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn build_into_parallel_same_key_both_succeed() {
+        let dir = std::env::temp_dir().join(format!("rmon-icons-build-par-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let icns_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.icns");
+        let bundle = dir.join("Foo.app");
+        fs::create_dir_all(bundle.join("Contents/Resources")).unwrap();
+        fs::copy(&icns_src, bundle.join("Contents/Resources/Foo.icns")).unwrap();
+
+        let (b1, b2) = (bundle.clone(), bundle.clone());
+        let (d1, d2) = (dir.clone(), dir.clone());
+        let t1 = std::thread::spawn(move || build_into(&d1, &b1, "Foo-123"));
+        let t2 = std::thread::spawn(move || build_into(&d2, &b2, "Foo-123"));
+        assert!(t1.join().unwrap().is_some(), "первый поток должен получить значок");
+        assert!(t2.join().unwrap().is_some(), "второй поток должен получить значок");
+        let leftover = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| matches!(e.path().extension().and_then(|e| e.to_str()), Some("png") | Some("tmp")));
+        assert!(!leftover, "не должно остаться промежуточных .png/.tmp");
         let _ = fs::remove_dir_all(&dir);
     }
 }
