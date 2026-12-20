@@ -124,22 +124,19 @@ fn build(bundle: &Path, key: &str) -> Option<String> {
     Some(url)
 }
 
-/// Держит кэш значков в пределах [`CACHE_MAX_ENTRIES`]: удаляет самые старые `.txt`
-/// и заодно подчищает промежуточные `.png`, оставшиеся после обрыва конвертации.
+/// Держит кэш значков в пределах [`CACHE_MAX_ENTRIES`]: удаляет самые старые `.txt`.
+///
+/// Промежуточные `.png` не трогает: их пишет и тут же удаляет [`build`], а чистка
+/// чужого `.png` в разгар конвертации гоняла бы с параллельным `build`.
 fn prune_cache(dir: &Path) {
     let mut txt: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("txt") => {
-                if let Ok(meta) = fs::metadata(&path) {
-                    txt.push((meta.modified().unwrap_or(UNIX_EPOCH), path));
-                }
-            }
-            Some("png") => {
-                let _ = fs::remove_file(&path);
-            }
-            _ => {}
+        if path.extension().and_then(|e| e.to_str()) != Some("txt") {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            txt.push((meta.modified().unwrap_or(UNIX_EPOCH), path));
         }
     }
     if txt.len() <= CACHE_MAX_ENTRIES {
@@ -248,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_caps_txt_count_and_cleans_stray_png() {
+    fn prune_caps_txt_count_and_leaves_non_txt() {
         let dir = std::env::temp_dir().join(format!("rmon-icons-prune-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -268,7 +265,7 @@ mod tests {
             }
         }
         assert_eq!(txt, CACHE_MAX_ENTRIES);
-        assert_eq!(png, 0);
+        assert_eq!(png, 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }
