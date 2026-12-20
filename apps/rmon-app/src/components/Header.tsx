@@ -1,5 +1,5 @@
-import { memo } from "react";
-import { fmtBytes, fmtPct, PRESSURE_LABEL } from "../format";
+import { memo, useMemo } from "react";
+import { fmtBytes, fmtGrowth, fmtPct, PRESSURE_LABEL } from "../format";
 import type { HistoryPoint, SystemMemory } from "../types";
 import { HistoryChart } from "./HistoryChart";
 
@@ -9,7 +9,23 @@ interface Props {
   takenAt: number;
 }
 
+/** Тренд занятой памяти за последние 5 минут, байт/мин; null, когда данных мало. */
+function memTrend(history: HistoryPoint[]): number | null {
+  if (history.length < 2) return null;
+  const last = history[history.length - 1];
+  const t0 = last.t - 5 * 60;
+  let prev = history[0];
+  for (const p of history) {
+    if (p.t <= t0) prev = p;
+    else break;
+  }
+  const dt = last.t - prev.t;
+  if (dt < 60) return null;
+  return ((last.used - prev.used) / dt) * 60;
+}
+
 export const Header = memo(function Header({ system: s, history, takenAt }: Props) {
+  const trend = useMemo(() => memTrend(history), [history]);
   return (
     <header className="header">
       <div className="summary">
@@ -34,6 +50,11 @@ export const Header = memo(function Header({ system: s, history, takenAt }: Prop
           <span title="Сжатая ядром память — раньше неё не дойдёт дело до свопа">
             Сжато <b>{fmtBytes(s.compressed)}</b>
           </span>
+          {trend != null && (
+            <span className="dim" title="Тренд занятой памяти за последние 5 минут">
+              Тренд <b>{fmtGrowth(trend)}</b> МБ/мин
+            </span>
+          )}
         </div>
         <MemoryBar s={s} />
       </div>

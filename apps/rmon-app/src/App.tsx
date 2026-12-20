@@ -42,6 +42,7 @@ export default function App() {
   const [filterFocus, setFilterFocus] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
+  const tablistRef = useRef<HTMLElement>(null);
 
   // Subscribe to dashboards. The backend only pushes while the window is visible; the hidden
   // check here also covers the browser mock.
@@ -108,13 +109,25 @@ export default function App() {
         setTab("settings");
         return;
       }
+      // ARIA-паттерн вкладок: стрелки влево/вправо двигают фокус по вкладкам.
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const target = e.target as HTMLElement | null;
+        if (target?.getAttribute("role") === "tab") {
+          e.preventDefault();
+          const i = TABS.findIndex((x) => x.id === tab);
+          const next = (i + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+          setTab(TABS[next].id);
+          tablistRef.current?.querySelectorAll<HTMLButtonElement>(".tab")[next]?.focus();
+        }
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       const i = ["1", "2", "3", "4", "5", "6", "7"].indexOf(e.key);
       if (i >= 0) setTab(TABS[i].id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [modalOpen]);
+  }, [modalOpen, tab]);
 
   const pushToast = useCallback((ok: boolean, text: string) => {
     const id = ++toastId.current;
@@ -153,12 +166,13 @@ export default function App() {
   return (
     <div className="app">
       <Header system={dash.system} history={dash.history} takenAt={dash.taken_at} />
-      <nav className="tabs" role="tablist">
+      <nav className="tabs" role="tablist" ref={tablistRef}>
         {TABS.map((t, i) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
+            tabIndex={tab === t.id ? 0 : -1}
             className={tab === t.id ? "tab active" : "tab"}
             onClick={() => setTab(t.id)}
             title={t.id === "settings" ? `Клавиша ${i + 1} или ⌘,` : `Клавиша ${i + 1}`}
