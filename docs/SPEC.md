@@ -54,6 +54,12 @@ load average, диск, uptime, топ-12 процессов с группой, 
 топ групп, подозреваемые и короткое состояние сторожа. По ней разбирают «почему не снял» задним числом;
 сводку за период отдаёт `rmon history --hours N` (и `--json`).
 
+Самодостаточный HTML-отчёт за период собирает `rmon report --hours N --output файл.html` —
+один файл без внешних ресурсов (inline SVG/CSS/JS): график памяти/свопа/давления, эпизоды
+жёлтой/красной зоны, топ групп и процессов по ГБ·ч (интеграл памяти по времени), снятия сторожа
+и rmon с суммой освобождённого, события Jetsam из `DiagnosticReports`, живой срез «Сейчас» и
+предложения «Что делать» с цифрами. Цифры считаются из ленты и журналов, а не набраны руками.
+
 Зона, гистерезис, лимиты, выбор жертвы и «кто автор» — см. doc-комментарий `guard/mod.rs`.
 
 ## Архитектура
@@ -61,7 +67,7 @@ load average, диск, uptime, топ-12 процессов с группой, 
 ```
 Cargo workspace (edition 2024)
 crates/rmon-core      библиотека: сбор (Platform), история, анализ, политика, снятие, Monitor, конфиг
-crates/rmon-cli       бинарь `rmon`: status / ps / suggest / why / kill / history / config / mcp, у всех --json
+crates/rmon-cli       бинарь `rmon`: status / ps / suggest / why / kill / history / report / config / mcp, у всех --json
 crates/rmon-mcp       MCP-сервер (stdio) поверх rmon-core; запускается как `rmon mcp`
 apps/rmon-app         Tauri 2: окно (React + Vite, src/) и значок в строке меню (src-tauri/)
 scripts/              prepare-sidecar.mjs (CLI внутрь бандла), install-macos.sh
