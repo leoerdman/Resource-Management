@@ -5,15 +5,23 @@
 //! трогают диск. Конвертация — системным `sips`, без сторонних крейтов:
 //! приложение монитора не должно тянуть зависимости ради картинок.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
-/// Готовые data URL в памяти: окно спрашивает значок группы на каждое обновление.
-static MEMO: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+/// Потолок кэша значков: в памяти и на диске держим не больше этого числа записей.
+const CACHE_MAX_ENTRIES: usize = 256;
+
+/// Готовые data URL в памяти (FIFO с вытеснением): окно спрашивает значок группы на каждое обновление.
+struct Memo {
+    map: HashMap<String, Option<String>>,
+    order: VecDeque<String>,
+}
+
+static MEMO: Mutex<Option<Memo>> = Mutex::new(None);
 
 /// Значок приложения, которому принадлежит исполняемый файл.
 /// `None` — бандла нет, .icns не нашёлся или `sips` не смог сконвертировать.
@@ -33,12 +41,22 @@ pub fn icon_data_url(exe: &str) -> Option<String> {
 
 fn memo_get(key: &str) -> Option<Option<String>> {
     let guard = MEMO.lock().ok()?;
-    guard.as_ref()?.get(key).cloned()
+    guard.as_ref()?.map.get(key).cloned()
 }
 
 fn memo_put(key: &str, url: Option<String>) {
-    if let Ok(mut guard) = MEMO.lock() {
-        guard.get_or_insert_with(HashMap::new).insert(key.to_string(), url);
+    let Ok(mut guard) = MEMO.lock() else { return };
+    let memo = guard.get_or_insert_with(|| Memo { map: HashMap::new(), order: VecDeque::new() });
+    if memo.map.contains_key(key) {
+        memo.map.insert(key.to_string(), url);
+        return;
+    }
+    memo.map.insert(key.to_string(), url);
+    memo.order.push_back(key.to_string());
+    while memo.order.len() > CACHE_MAX_ENTRIES {
+        if let Some(oldest) = memo.order.pop_front() {
+            memo.map.remove(&oldest);
+        }
     }
 }
 
@@ -102,7 +120,36 @@ fn build(bundle: &Path, key: &str) -> Option<String> {
     let _ = fs::remove_file(&png);
     let url = format!("data:image/png;base64,{}", base64(&bytes));
     let _ = fs::write(&cached, &url);
+    prune_cache(&dir);
     Some(url)
+}
+
+/// Держит кэш значков в пределах [`CACHE_MAX_ENTRIES`]: удаляет самые старые `.txt`
+/// и заодно подчищает промежуточные `.png`, оставшиеся после обрыва конвертации.
+fn prune_cache(dir: &Path) {
+    let mut txt: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("txt") => {
+                if let Ok(meta) = fs::metadata(&path) {
+                    txt.push((meta.modified().unwrap_or(UNIX_EPOCH), path));
+                }
+            }
+            Some("png") => {
+                let _ = fs::remove_file(&path);
+            }
+            _ => {}
+        }
+    }
+    if txt.len() <= CACHE_MAX_ENTRIES {
+        return;
+    }
+    txt.sort_by_key(|(t, _)| *t);
+    let excess = txt.len() - CACHE_MAX_ENTRIES;
+    for (_, path) in txt.into_iter().take(excess) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 /// Значок бандла: сперва `<Имя>.icns`, иначе самый крупный .icns в Resources.
@@ -173,5 +220,55 @@ mod tests {
         let key = cache_key(Path::new("/Applications/Google Chrome.app"));
         assert!(key.starts_with("Google_Chrome-"));
         assert!(!key.contains('/'));
+    }
+
+    fn memo_clear() {
+        *MEMO.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn memo_evicts_oldest_and_overwrites_existing() {
+        memo_clear();
+        // Значок, которого нет на диске, тоже запоминается и не пересчитывается.
+        memo_put("missing", None);
+        assert_eq!(memo_get("missing"), Some(None));
+        memo_put("missing", Some("url".to_string()));
+        assert_eq!(memo_get("missing"), Some(Some("url".to_string())));
+
+        for i in 0..(CACHE_MAX_ENTRIES + 10) {
+            memo_put(&format!("key-{i}"), Some(format!("url-{i}")));
+        }
+        assert!(memo_get("key-0").is_none());
+        assert!(memo_get("key-9").is_none());
+        assert_eq!(memo_get("key-10"), Some(Some("url-10".to_string())));
+        assert_eq!(
+            memo_get(&format!("key-{}", CACHE_MAX_ENTRIES + 9)),
+            Some(Some(format!("url-{}", CACHE_MAX_ENTRIES + 9)))
+        );
+    }
+
+    #[test]
+    fn prune_caps_txt_count_and_cleans_stray_png() {
+        let dir = std::env::temp_dir().join(format!("rmon-icons-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..(CACHE_MAX_ENTRIES + 5) {
+            fs::write(dir.join(format!("icon-{i:04}.txt")), "url").unwrap();
+        }
+        fs::write(dir.join("stray.png"), "bytes").unwrap();
+        prune_cache(&dir);
+
+        let mut txt = 0;
+        let mut png = 0;
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            match entry.path().extension().and_then(|e| e.to_str()) {
+                Some("txt") => txt += 1,
+                Some("png") => png += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(txt, CACHE_MAX_ENTRIES);
+        assert_eq!(png, 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
