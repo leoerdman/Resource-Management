@@ -5,6 +5,7 @@ import type { KillRequest } from "./KillDialog";
 import { KillButton, PolicyTag } from "./Kill";
 import { processTarget } from "./ProcessesTab";
 import { AppIcon } from "./AppIcon";
+import { TableCell, TableRow } from "./Table";
 
 type GroupOrder = "mem" | "name" | "count";
 
@@ -144,25 +145,33 @@ function GroupRow({ g, total, expanded, rows, byPid, exe, now, onToggle, onKill,
       {procs && (
         <div className="group-procs">
           {procs.map((r) => (
-            <div key={r.pid} className="gproc" onClick={() => onOpen(r)}>
-              <span className="num dim">{r.pid}</span>
-              <span className="name" title={r.args.join(" ") || r.exe || r.name}>
+            <TableRow key={r.pid} className="gproc" onClick={() => onOpen(r)}>
+              <TableCell num className="dim">
+                {r.pid}
+              </TableCell>
+              <TableCell className="name" title={r.args.join(" ") || r.exe || r.name}>
                 {r.name}
                 {GENERIC_NAMES.has(r.name) && <span className="dim"> {cmdHint(r.name, r.args)}</span>}
-              </span>
-              <span className="num strong">{fmtBytes(r.footprint ?? r.rss)}</span>
-              <span className="num dim" title="Рост МБ/мин">
+              </TableCell>
+              <TableCell num className="strong">
+                {fmtBytes(r.footprint ?? r.rss)}
+              </TableCell>
+              <TableCell num className="dim" title="Рост МБ/мин">
                 {fmtGrowth(r.growth_per_min)}
-              </span>
-              <span className="num dim" title="CPU %">
+              </TableCell>
+              <TableCell num className="dim" title="CPU %">
                 {fmtPct(r.cpu_pct)} %
-              </span>
-              <span className="num dim">{fmtAge(r.started_at, now)}</span>
-              <PolicyTag policy={r.policy} />
-              <span className="act">
+              </TableCell>
+              <TableCell num className="dim">
+                {fmtAge(r.started_at, now)}
+              </TableCell>
+              <TableCell>
+                <PolicyTag policy={r.policy} />
+              </TableCell>
+              <TableCell className="act">
                 {r.policy.kind !== "protected" && <KillButton target={processTarget(r, "Приложения")} onKill={onKill} />}
-              </span>
-            </div>
+              </TableCell>
+            </TableRow>
           ))}
           {!procs.length && <div className="dim small">Процессы уже завершились</div>}
         </div>

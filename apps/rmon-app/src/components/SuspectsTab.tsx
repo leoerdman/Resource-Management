@@ -1,8 +1,9 @@
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { cmdHint, cwdShort, fmtBytes, GENERIC_NAMES, KIND_LABEL, plural, POLICY_LABEL } from "../format";
 import type { KillPolicy, KillTarget, ProcessRow, ProcKey, Suspect, SuspectKind } from "../types";
 import { KillButton, LockIcon, PolicyTag } from "./Kill";
 import type { KillRequest } from "./KillDialog";
+import { TableCell, TableHeadCell, TableRow } from "./Table";
 
 /** One process, with every reason it is suspected for. */
 interface Item {
@@ -263,20 +264,20 @@ export const SuspectsTab = memo(function SuspectsTab({ suspects, processes, onKi
       {toolbar}
       {view === "list" ? (
         <div className="slist" role="table">
-          <div className="srow shead" role="row">
-            <SortHead k="score" cur={sortKey} desc={desc} onSort={onSort}>
+          <div className="trow thead srow shead" role="row">
+            <TableHeadCell sortKey="score" active={sortKey === "score"} desc={desc} onSort={() => onSort("score")}>
               Оценка
-            </SortHead>
-            <SortHead k="name" cur={sortKey} desc={desc} onSort={onSort}>
+            </TableHeadCell>
+            <TableHeadCell sortKey="name" active={sortKey === "name"} desc={desc} onSort={() => onSort("name")}>
               Имя
-            </SortHead>
-            <div>Вид</div>
-            <div>Строка запуска · причина</div>
-            <SortHead k="mem" cur={sortKey} desc={desc} onSort={onSort} num>
+            </TableHeadCell>
+            <TableHeadCell>Вид</TableHeadCell>
+            <TableHeadCell>Строка запуска · причина</TableHeadCell>
+            <TableHeadCell num sortKey="mem" active={sortKey === "mem"} desc={desc} onSort={() => onSort("mem")}>
               Освободит
-            </SortHead>
-            <div>Политика</div>
-            <div />
+            </TableHeadCell>
+            <TableHeadCell>Политика</TableHeadCell>
+            <TableHeadCell />
           </div>
           {sorted.map((e) =>
             e.t === "one" ? (
@@ -300,20 +301,6 @@ export const SuspectsTab = memo(function SuspectsTab({ suspects, processes, onKi
     </div>
   );
 });
-
-function SortHead(props: { k: SortKey; cur: SortKey; desc: boolean; onSort: (k: SortKey) => void; num?: boolean; children: ReactNode }) {
-  const on = props.k === props.cur;
-  return (
-    <div
-      role="columnheader"
-      className={`sortable ${on ? "sorted" : ""} ${props.num ? "num" : ""}`}
-      onClick={() => props.onSort(props.k)}
-    >
-      {props.children}
-      {on && <span className="arrow">{props.desc ? "▾" : "▴"}</span>}
-    </div>
-  );
-}
 
 function Badges({ kinds }: { kinds: SuspectKind[] }) {
   return (
@@ -345,30 +332,32 @@ interface RowProps {
 const ListRow = memo(function ListRow({ it, onKill, onOpen, sub }: RowProps) {
   const title = [it.cmd, ...it.reasons].join("\n");
   return (
-    <div className={sub ? "srow sub" : "srow"} role="row" onClick={() => onOpen(it)}>
-      <div className="score-cell">
+    <TableRow className={sub ? "srow sub" : "srow"} onClick={() => onOpen(it)}>
+      <TableCell className="score-cell">
         {!sub && <ScoreBar score={it.score} />}
         {!sub && <span className="dim small">{it.score}</span>}
-      </div>
-      <div className="ellipsis">
+      </TableCell>
+      <TableCell title={title}>
         <b>{it.name}</b> <span className="dim">{it.pid}</span>
-      </div>
-      <div className="badges">
+      </TableCell>
+      <TableCell className="badges">
         <Badges kinds={it.kinds} />
-      </div>
-      <div className="ellipsis" title={it.cwd ? `${it.cwd}\n${title}` : title}>
+      </TableCell>
+      <TableCell title={it.cwd ? `${it.cwd}\n${title}` : title}>
         <CwdChip cwd={it.cwd} />
         {it.hint && <span className="hint">{it.hint} · </span>}
         {it.reasons.join("; ")}
-      </div>
-      <div className="num strong">{it.reclaim > 0 ? fmtBytes(it.reclaim) : "—"}</div>
-      <div>
+      </TableCell>
+      <TableCell num className="strong">
+        {it.reclaim > 0 ? fmtBytes(it.reclaim) : "—"}
+      </TableCell>
+      <TableCell>
         <PolicyTag policy={it.policy} />
-      </div>
-      <div className="act">
+      </TableCell>
+      <TableCell className="act">
         <KillButton target={targetOf(it)} onKill={onKill} />
-      </div>
-    </div>
+      </TableCell>
+    </TableRow>
   );
 });
 
@@ -384,26 +373,28 @@ const ListGroup = memo(function ListGroup({ g, expanded, onToggle, onKill, onOpe
   const killable = g.items.some((i) => i.policy.kind !== "protected");
   return (
     <>
-      <div className="srow group-row" role="row" onClick={() => onToggle(g.key)} aria-expanded={expanded}>
-        <div className="score-cell">
+      <TableRow className="srow group-row" onClick={() => onToggle(g.key)} aria-expanded={expanded}>
+        <TableCell className="score-cell">
           <ScoreBar score={g.score} />
           <span className="dim small">{g.score}</span>
-        </div>
-        <div className="ellipsis">
+        </TableCell>
+        <TableCell>
           <span className="chev">{expanded ? "▾" : "▸"}</span> <b>{g.name}</b> <span className="dim">×{g.items.length}</span>
-        </div>
-        <div className="badges">
+        </TableCell>
+        <TableCell className="badges">
           <Badges kinds={g.kinds} />
-        </div>
-        <div className="ellipsis" title={[g.cwd ?? "", g.items[0].cmd, ...g.items[0].reasons].filter(Boolean).join("\n")}>
+        </TableCell>
+        <TableCell title={[g.cwd ?? "", g.items[0].cmd, ...g.items[0].reasons].filter(Boolean).join("\n")}>
           <CwdChip cwd={g.cwd} />
           {groupTitle(g)} — вместе {fmtBytes(g.reclaim)}
-        </div>
-        <div className="num strong">{fmtBytes(g.reclaim)}</div>
-        <div>
+        </TableCell>
+        <TableCell num className="strong">
+          {fmtBytes(g.reclaim)}
+        </TableCell>
+        <TableCell>
           <PolicyTag policy={g.policy} />
-        </div>
-        <div className="act">
+        </TableCell>
+        <TableCell className="act">
           {killable && (
             <button
               className={g.policy.kind === "confirm" ? "btn btn-kill btn-warn" : "btn btn-kill"}
@@ -415,8 +406,8 @@ const ListGroup = memo(function ListGroup({ g, expanded, onToggle, onKill, onOpe
               Снять все
             </button>
           )}
-        </div>
-      </div>
+        </TableCell>
+      </TableRow>
       {expanded && g.items.map((it) => <ListRow key={it.key} it={it} onKill={onKill} onOpen={onOpen} sub />)}
     </>
   );

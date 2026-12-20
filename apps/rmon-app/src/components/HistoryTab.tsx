@@ -5,6 +5,8 @@ import type { HistoryReport, HistorySample, Pressure } from "../types";
 
 const W = 1000;
 const H = 180;
+/** Автообновление истории: отчёт тяжёлый, поэтому интервал сдержанный. */
+const REFRESH_MS = 30000;
 
 const PERIODS = [
   { hours: 24, label: "24 ч" },
@@ -37,6 +39,8 @@ export const HistoryTab = memo(function HistoryTab() {
   useEffect(() => {
     setReport(null);
     load(hours);
+    const id = setInterval(() => void load(hours), REFRESH_MS);
+    return () => clearInterval(id);
   }, [hours, load]);
 
   const episodes = useMemo(() => (report ? [...report.episodes].sort((a, b) => b.from - a.from) : []), [report]);
@@ -55,9 +59,6 @@ export const HistoryTab = memo(function HistoryTab() {
             </button>
           ))}
         </div>
-        <button className="btn" onClick={() => load(hours)} disabled={loading}>
-          {loading ? "Обновляю…" : "Обновить"}
-        </button>
         {report && (
           <span className="dim small">
             {fmtDateTime(report.from)} — {fmtDateTime(report.to)} · {report.records.toLocaleString("ru-RU")}{" "}

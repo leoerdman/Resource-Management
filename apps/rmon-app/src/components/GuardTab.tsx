@@ -203,16 +203,16 @@ export function GuardTab({ onToast }: Props) {
 
 const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
   const [open, setOpen] = useState(false);
-  const time = <span className="gtime dim">{fmtWhen(e.ts)}</span>;
+  const time = <span className="gtime tcell dim">{fmtWhen(e.ts)}</span>;
   switch (e.ev) {
     case "kill": {
       const failed = e.error != null || !["term", "kill"].includes(e.outcome);
       const author = authorText(e.author);
       return (
-        <li className={failed ? "gev ev-kill failed" : "gev ev-kill"}>
+        <li className={failed ? "trow gev ev-kill failed" : "trow gev ev-kill"}>
           {time}
           <div
-            className="gbody"
+            className="gbody tcell"
             title={[`Снят ${e.victim.kind} ${fmtBytes(e.victim.mem)}`, `pid ${e.victim.pid} — ${OUTCOME_LABEL[e.outcome] ?? e.outcome}`, e.error, author, e.why, chainText(e.author), e.victim.cmd].filter(Boolean).join("\n")}
           >
             <b>Снят {e.victim.kind} {fmtBytes(e.victim.mem)}</b> <span className="dim">pid {e.victim.pid}</span> —{" "}
@@ -227,10 +227,10 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
     case "would-kill": {
       const author = authorText(e.author);
       return (
-        <li className="gev ev-would">
+        <li className="trow gev ev-would">
           {time}
           <div
-            className="gbody"
+            className="gbody tcell"
             title={[`Проба: снял бы ${e.victim.kind} ${fmtBytes(e.victim.mem)}`, `pid ${e.victim.pid}`, author, e.why, chainText(e.author), e.victim.cmd].filter(Boolean).join("\n")}
           >
             <b>Проба: снял бы {e.victim.kind} {fmtBytes(e.victim.mem)}</b> <span className="dim">pid {e.victim.pid}</span>
@@ -245,10 +245,10 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
       const author = authorText(e.author);
       const head = `${e.dry_run ? "Проба: сняла бы сироту" : "Снята сирота"} ${e.victim.kind} ${fmtBytes(e.victim.mem)}`;
       return (
-        <li className={e.dry_run ? "gev ev-would" : failed ? "gev ev-kill failed" : "gev ev-kill"}>
+        <li className={e.dry_run ? "trow gev ev-would" : failed ? "trow gev ev-kill failed" : "trow gev ev-kill"}>
           {time}
           <div
-            className="gbody"
+            className="gbody tcell"
             title={[head, `pid ${e.victim.pid}`, !e.dry_run ? `— ${OUTCOME_LABEL[e.outcome] ?? e.outcome}` : "", e.error, author, `простой ${fmtSecs(e.idle_secs)}`, chainText(e.author), e.victim.cmd].filter(Boolean).join("\n")}
           >
             <b>{head}</b> <span className="dim">pid {e.victim.pid}</span>
@@ -262,9 +262,9 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
     }
     case "no-victim":
       return (
-        <li className={open ? "gev ev-novictim open" : "gev ev-novictim"}>
+        <li className={open ? "trow gev ev-novictim open" : "trow gev ev-novictim"}>
           {time}
-          <div className="gbody" title={e.why}>
+          <div className="gbody tcell" title={e.why}>
             Красная зона, но снимать некого <span className="dim">— {e.why}</span>
           </div>
           {e.rejected.length > 0 && (
@@ -285,9 +285,9 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
       );
     case "zone":
       return (
-        <li className="gev quiet">
+        <li className="trow gev quiet">
           {time}
-          <div className="gbody" title={e.why ?? undefined}>
+          <div className="gbody tcell" title={e.why ?? undefined}>
             <span className={`zone-dot zone-${e.zone}`} /> Зона {ZONE_LABEL[e.zone]}
             {e.why && <span className="dim"> — {e.why}</span>}
           </div>
@@ -296,27 +296,27 @@ const EventRow = memo(function EventRow({ e }: { e: GuardEvent }) {
     case "start":
     case "mode":
       return (
-        <li className="gev quiet">
+        <li className="trow gev quiet">
           {time}
-          <div className="gbody">
+          <div className="gbody tcell">
             {e.ev === "start" ? "Сторож запущен" : "Режим"}: {modeText(e.mode)}
           </div>
         </li>
       );
     case "limit":
       return (
-        <li className="gev quiet">
+        <li className="trow gev quiet">
           {time}
-          <div className="gbody" title={e.why}>
+          <div className="gbody tcell" title={e.why}>
             Предел снятий: {e.why}
           </div>
         </li>
       );
     case "config-error":
       return (
-        <li className="gev quiet">
+        <li className="trow gev quiet">
           {time}
-          <div className="gbody" title={e.error}>
+          <div className="gbody tcell" title={e.error}>
             <span className="error">Ошибка настроек:</span> {e.error}
           </div>
         </li>
