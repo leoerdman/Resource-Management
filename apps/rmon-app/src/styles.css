@@ -302,7 +302,7 @@ button {
 }
 .chart-box {
   position: relative;
-  height: 108px;
+  height: 120px;
   border: 1px solid var(--border);
   border-radius: 0;
   overflow: hidden;
@@ -391,8 +391,16 @@ button {
   top: 3px;
   left: 4px;
 }
+.axis-q1 {
+  top: calc(25% - 5px);
+  left: 4px;
+}
 .axis-mid {
   top: calc(50% - 5px);
+  left: 4px;
+}
+.axis-q3 {
+  top: calc(75% - 5px);
   left: 4px;
 }
 .axis-left {

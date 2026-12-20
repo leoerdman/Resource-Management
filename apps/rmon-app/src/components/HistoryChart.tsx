@@ -111,7 +111,9 @@ export const HistoryChart = memo(function HistoryChart({ history, total, now }: 
           )}
         </svg>
         <span className="axis axis-top">{fmtBytes(geo.max)}</span>
+        <span className="axis axis-q1">{fmtBytes(geo.max * 0.75)}</span>
         <span className="axis axis-mid">{fmtBytes(geo.max / 2)}</span>
+        <span className="axis axis-q3">{fmtBytes(geo.max * 0.25)}</span>
         <span className="axis axis-left">15 мин назад</span>
         <span className="axis axis-right">сейчас</span>
         {hp && (
