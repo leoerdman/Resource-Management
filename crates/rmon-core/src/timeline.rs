@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::analyze::{SuspectKind, short_cmd};
 use crate::config;
-use crate::model::{HostStats, Pressure, ProcessInfo, Snapshot, VmCounters};
+use crate::model::{HostStats, Pressure, ProcessInfo, Snapshot};
 use crate::monitor::Dashboard;
 
 /// Путь ленты состояния.
@@ -34,68 +34,129 @@ const MAX_POINTS: u64 = 1000;
 
 // ───────────────────────── запись ─────────────────────────
 
+/// Версия ленты v3: короткие ключи, чтобы 5 суток помещались скромно. Читатель принимает
+/// и длинные ключи v1/v2 (см. `#[serde(alias)]` на `RawRecord`).
+const RECORD_V: u8 = 3;
+
 #[derive(Serialize)]
 struct GuardOut {
+    #[serde(rename = "mo")]
     mode: crate::guard::GuardMode,
+    #[serde(rename = "zo")]
     zone: Option<crate::guard::Zone>,
+    #[serde(rename = "wh")]
     why: String,
+    #[serde(rename = "rd")]
     red_for_secs: u64,
 }
 
 #[derive(Serialize)]
 struct SuspectOut<'a> {
     pid: i32,
+    #[serde(rename = "ki")]
     kind: &'a SuspectKind,
+    #[serde(rename = "rc")]
     reclaim: u64,
+    #[serde(rename = "rs")]
     reason: &'a str,
 }
 
 #[derive(Serialize)]
 struct GroupOut {
+    #[serde(rename = "nm")]
     name: String,
+    #[serde(rename = "me")]
     mem: u64,
+    #[serde(rename = "cn")]
     count: usize,
 }
 
 #[derive(Serialize)]
 struct TopOut {
     pid: i32,
+    #[serde(rename = "pp")]
     ppid: i32,
+    #[serde(rename = "nm")]
     name: String,
+    #[serde(rename = "gr")]
     group: String,
+    #[serde(rename = "pa", skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
+    #[serde(rename = "st")]
     started_at: u64,
+    #[serde(rename = "me")]
     mem: u64,
+    #[serde(rename = "rs")]
     rss: u64,
+    #[serde(rename = "cu")]
     cpu: f32,
+    #[serde(rename = "th")]
     threads: u32,
+    #[serde(rename = "cw", skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
+    #[serde(rename = "cm")]
     cmd: String,
+}
+
+/// Счётчики VM короткими ключами — [`VmCounters`] экспортируется в TS и свой вид не меняет.
+#[derive(Serialize)]
+struct VmOut {
+    #[serde(rename = "pi")]
+    pageins: u64,
+    #[serde(rename = "po")]
+    pageouts: u64,
+    #[serde(rename = "si")]
+    swapins: u64,
+    #[serde(rename = "so")]
+    swapouts: u64,
+    #[serde(rename = "co")]
+    compressions: u64,
+    #[serde(rename = "de")]
+    decompressions: u64,
 }
 
 #[derive(Serialize)]
 struct RecordOut<'a> {
     v: u8,
     ts: u64,
+    #[serde(rename = "up")]
     uptime_secs: u64,
+    #[serde(rename = "pr")]
     pressure: Pressure,
+    #[serde(rename = "av")]
     available_pct: u8,
+    #[serde(rename = "us")]
     used: u64,
+    #[serde(rename = "ap")]
     app: u64,
+    #[serde(rename = "wi")]
     wired: u64,
+    #[serde(rename = "cp")]
     compressed: u64,
+    #[serde(rename = "ca")]
     cached_files: u64,
+    #[serde(rename = "fr")]
     free: u64,
+    #[serde(rename = "ot")]
     other: u64,
+    #[serde(rename = "swu")]
     swap_used: u64,
+    #[serde(rename = "swt")]
     swap_total: u64,
-    vm: &'a VmCounters,
+    vm: VmOut,
+    #[serde(rename = "ld")]
     load: [f32; 3],
+    #[serde(rename = "df")]
     disk_free: u64,
+    #[serde(rename = "dt")]
     disk_total: u64,
+    #[serde(rename = "tp")]
     top: Vec<TopOut>,
+    #[serde(rename = "gr")]
     groups: Vec<GroupOut>,
+    #[serde(rename = "su")]
     suspects: Vec<SuspectOut<'a>>,
+    #[serde(rename = "gd")]
     guard: Option<GuardOut>,
 }
 
@@ -107,6 +168,11 @@ fn clip(s: &str, max: usize) -> String {
         out.push('…');
         out
     }
+}
+
+/// До десятых — нагрузка точнее не нужна в ленте.
+fn round1(v: f32) -> f32 {
+    (v * 10.0).round() / 10.0
 }
 
 /// Собрать строку ленты состояния из сводки и снимка.
@@ -129,7 +195,7 @@ pub fn encode_record(
         .map(|p| {
             let parent =
                 if p.ppid > 0 && p.ppid != p.pid { by_pid.get(&p.ppid).map(|q| clip(&q.name, 60)) } else { None };
-            let cwd = cwds.get(&(p.pid, p.started_at)).cloned().flatten().map(|c| clip(&c, 180));
+            let cwd = cwds.get(&(p.pid, p.started_at)).cloned().flatten().map(|c| clip(&c, 120));
             TopOut {
                 pid: p.pid,
                 ppid: p.ppid,
@@ -142,7 +208,7 @@ pub fn encode_record(
                 cpu: (p.cpu_pct * 10.0).round() / 10.0,
                 threads: p.threads,
                 cwd,
-                cmd: clip(&short_cmd(p), 200),
+                cmd: clip(&short_cmd(p), 160),
             }
         })
         .collect();
@@ -165,7 +231,7 @@ pub fn encode_record(
         red_for_secs: g.red_for_secs,
     });
     let record = RecordOut {
-        v: 2,
+        v: RECORD_V,
         ts: d.taken_at,
         uptime_secs: host.uptime_secs,
         pressure: m.pressure,
@@ -179,8 +245,15 @@ pub fn encode_record(
         other: m.other,
         swap_used: m.swap_used,
         swap_total: m.swap_total,
-        vm: &m.counters,
-        load: [host.load1, host.load5, host.load15],
+        vm: VmOut {
+            pageins: m.counters.pageins,
+            pageouts: m.counters.pageouts,
+            swapins: m.counters.swapins,
+            swapouts: m.counters.swapouts,
+            compressions: m.counters.compressions,
+            decompressions: m.counters.decompressions,
+        },
+        load: [round1(host.load1), round1(host.load5), round1(host.load15)],
         disk_free: host.disk_free,
         disk_total: host.disk_total,
         top,
@@ -386,23 +459,23 @@ pub struct HistoryPeak {
 struct RawRecord {
     #[serde(default)]
     ts: u64,
-    #[serde(default)]
+    #[serde(default, rename = "pr", alias = "pressure")]
     pressure: Pressure,
-    #[serde(default = "default_available")]
+    #[serde(default = "default_available", rename = "av", alias = "available_pct")]
     available_pct: u8,
-    #[serde(default)]
+    #[serde(default, rename = "us", alias = "used")]
     used: u64,
-    #[serde(default)]
+    #[serde(default, rename = "swu", alias = "swap_used")]
     swap_used: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cp", alias = "compressed")]
     compressed: u64,
-    #[serde(default)]
+    #[serde(default, rename = "df", alias = "disk_free")]
     disk_free: Option<u64>,
-    #[serde(default)]
+    #[serde(default, rename = "tp", alias = "top")]
     top: Vec<RawTop>,
-    #[serde(default)]
+    #[serde(default, rename = "gr", alias = "groups")]
     groups: Vec<RawGroup>,
-    #[serde(default)]
+    #[serde(default, rename = "gd", alias = "guard")]
     guard: Option<RawGuard>,
 }
 
@@ -414,37 +487,37 @@ fn default_available() -> u8 {
 struct RawTop {
     #[serde(default)]
     pid: i32,
-    #[serde(default)]
+    #[serde(default, rename = "nm", alias = "name")]
     name: String,
-    #[serde(default)]
+    #[serde(default, rename = "gr", alias = "group")]
     group: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "pa", alias = "parent")]
     parent: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "st", alias = "started_at")]
     started_at: u64,
-    #[serde(default)]
+    #[serde(default, rename = "me", alias = "mem")]
     mem: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cu", alias = "cpu")]
     cpu: f32,
-    #[serde(default)]
+    #[serde(default, rename = "cw", alias = "cwd")]
     cwd: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "cm", alias = "cmd")]
     cmd: String,
 }
 
 #[derive(Deserialize, Default)]
 struct RawGroup {
-    #[serde(default)]
+    #[serde(default, rename = "nm", alias = "name")]
     name: String,
-    #[serde(default)]
+    #[serde(default, rename = "me", alias = "mem")]
     mem: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cn", alias = "count")]
     count: u32,
 }
 
 #[derive(Deserialize, Default)]
 struct RawGuard {
-    #[serde(default)]
+    #[serde(default, rename = "zo", alias = "zone")]
     zone: Option<String>,
 }
 
@@ -1029,6 +1102,33 @@ mod tests {
         assert_eq!(r.peaks[0].pressure, Pressure::Critical);
         assert_eq!(r.peaks[0].zone.as_deref(), Some("red"));
         assert_eq!(r.peaks[0].top_name.as_deref(), Some("Google Chrome"));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn reads_v3_short_keys() {
+        let short = r#"{"v":3,"ts":1000,"pr":"warning","av":40,"us":900,"swu":200,"cp":100,"df":5000,"tp":[{"pid":2,"pp":1,"nm":"node","gr":"node","st":90,"me":700,"cu":40,"th":8,"cm":"node tests"}],"gr":[{"nm":"node","me":700,"cn":4}],"gd":{"zo":"yellow"}}"#.to_string();
+        let rec: RawRecord = serde_json::from_str(&short).unwrap();
+        assert_eq!(rec.ts, 1000);
+        assert_eq!(rec.pressure, Pressure::Warning);
+        assert_eq!(rec.available_pct, 40);
+        assert_eq!(rec.used, 900);
+        assert_eq!(rec.swap_used, 200);
+        assert_eq!(rec.compressed, 100);
+        assert_eq!(rec.disk_free, Some(5000));
+        assert_eq!(rec.top[0].name, "node");
+        assert_eq!(rec.top[0].started_at, 90);
+        assert_eq!(rec.top[0].mem, 700);
+        assert_eq!(rec.groups[0].count, 4);
+        assert_eq!(rec.guard.as_ref().unwrap().zone.as_deref(), Some("yellow"));
+
+        // Сводка по v3-записи читается тем же кодом, что и по старым.
+        let path = temp_log("v3", &[short]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.records, 1);
+        assert_eq!(r.points[0].pressure, Pressure::Warning);
+        assert_eq!(r.groups[0].name, "node");
+        assert_eq!(r.groups[0].max_count, Some(4));
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
