@@ -349,7 +349,6 @@ impl Monitor {
         // Рост памяти между записями и события жизни тяжёлых процессов (≥ 1 ГБ).
         let mut growths: HashMap<(i32, u64), i64> = HashMap::new();
         let mut events: Vec<String> = Vec::new();
-        let mut heavy: HashMap<(i32, u64), (String, u64)> = HashMap::new();
         for p in &top {
             let key = (p.pid, p.started_at);
             let mem = p.reclaim();
@@ -357,21 +356,29 @@ impl Monitor {
                 growths.insert(key, mem as i64 - *prev as i64);
             }
             self.last_timeline_mem.insert(key, mem);
-            if mem >= crate::model::GIB {
-                heavy.insert(key, (p.name.clone(), mem));
-            }
         }
-        for (key, (name, mem)) in &heavy {
-            if !self.last_timeline_heavy.contains_key(key) {
-                events.push(format!("появился {name} {}", crate::fmt::bytes(*mem)));
+        // События «появился/исчез» — только по полному снимку: на частичном (degraded)
+        // список процессов пуст, и мы ложно «потеряли» бы всех тяжёлых.
+        if !d.degraded {
+            let mut heavy: HashMap<(i32, u64), (String, u64)> = HashMap::new();
+            for p in &top {
+                let mem = p.reclaim();
+                if mem >= crate::model::GIB {
+                    heavy.insert((p.pid, p.started_at), (p.name.clone(), mem));
+                }
             }
-        }
-        for (key, (name, mem)) in &self.last_timeline_heavy {
-            if !heavy.contains_key(key) {
-                events.push(format!("исчез {name} {}", crate::fmt::bytes(*mem)));
+            for (key, (name, mem)) in &heavy {
+                if !self.last_timeline_heavy.contains_key(key) {
+                    events.push(format!("появился {name} {}", crate::fmt::bytes(*mem)));
+                }
             }
+            for (key, (name, mem)) in &self.last_timeline_heavy {
+                if !heavy.contains_key(key) {
+                    events.push(format!("исчез {name} {}", crate::fmt::bytes(*mem)));
+                }
+            }
+            self.last_timeline_heavy = heavy;
         }
-        self.last_timeline_heavy = heavy;
         // Нагрузка и диск — уже в сводке этого тика (`d.host`), повторно не собираем.
         let brief = guard.map(|g| g.brief());
         let extras = crate::timeline::RecordExtras { growths, events };
@@ -832,6 +839,28 @@ mod tests {
             assert!(t.dashboard.processes.is_empty());
             assert!(t.dashboard.system.total > 0, "память прочитана");
         }
+    }
+
+    #[test]
+    fn degraded_snapshot_does_not_emit_false_disappearances() {
+        let collector = Collector::with_platform(Box::new(NoProcesses));
+        let mut m = Monitor::with_collector(collector, MonitorConfig { timeline: true, ..MonitorConfig::default() });
+        // Прошлая запись знала один тяжёлый процесс.
+        m.last_timeline_heavy.insert((42, 1), ("node".to_string(), 2 * crate::model::GIB));
+        let snap = Snapshot { taken_at: 1, system: SystemMemory::default(), processes: Vec::new() };
+        let d = Dashboard {
+            taken_at: 1,
+            system: SystemMemory::default(),
+            host: HostStats::default(),
+            degraded: true,
+            history: Vec::new(),
+            groups: Vec::new(),
+            processes: Vec::new(),
+            suspects: Vec::new(),
+        };
+        let line = m.timeline_line(&d, &snap, None);
+        assert!(!line.contains("исчез"), "частичный снимок не должен «терять» тяжёлые: {line}");
+        assert!(m.last_timeline_heavy.contains_key(&(42, 1)), "прошлый список тяжёлых не трогаем");
     }
 
     #[test]
