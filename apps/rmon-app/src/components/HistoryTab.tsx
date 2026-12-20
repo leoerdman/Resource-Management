@@ -99,7 +99,7 @@ export const HistoryTab = memo(function HistoryTab() {
                         <td className="nowrap">
                           {fmtDateTime(e.from)} — {fmtDateTime(e.to)}
                         </td>
-                        <td>{fmtSecs(Math.max(0, e.to - e.from))}</td>
+                        <td>{e.samples <= 1 ? "разовый всплеск" : fmtSecs(Math.max(0, e.to - e.from))}</td>
                         <td>
                           <span className={`p-${e.pressure}`}>{PRESSURE_LABEL[e.pressure]}</span>
                         </td>
@@ -142,7 +142,9 @@ export const HistoryTab = memo(function HistoryTab() {
                       <td className="strong">{g.name}</td>
                       <td className="num">{fmtBytes(g.peak_mem)}</td>
                       <td className="num">{fmtBytes(g.avg_mem)}</td>
-                      <td className="num">{g.max_count}</td>
+                      <td className="num" title={g.max_count == null ? "нет данных в старых записях" : undefined}>
+                        {g.max_count == null ? "—" : g.max_count}
+                      </td>
                       <td>{fmtDateTime(g.peak_ts)}</td>
                     </tr>
                   ))}

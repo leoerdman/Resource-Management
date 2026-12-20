@@ -165,7 +165,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header system={dash.system} history={dash.history} takenAt={dash.taken_at} />
+      <Header system={dash.system} host={dash.host} history={dash.history} takenAt={dash.taken_at} />
       <nav className="tabs" role="tablist" ref={tablistRef}>
         {TABS.map((t, i) => (
           <button

@@ -47,6 +47,7 @@ export type { GuardOrphanWatch } from "./bindings/GuardOrphanWatch";
 export type { GuardRed } from "./bindings/GuardRed";
 export type { GuardSettings } from "./bindings/GuardSettings";
 export type { GuardStatus } from "./bindings/GuardStatus";
+export type { HostStats } from "./bindings/HostStats";
 export type { Settings } from "./bindings/Settings";
 
 // ---- UI-only types ----

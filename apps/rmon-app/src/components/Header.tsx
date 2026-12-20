@@ -1,10 +1,11 @@
 import { memo, useMemo } from "react";
-import { fmtBytes, fmtGrowth, fmtPct, PRESSURE_LABEL } from "../format";
-import type { HistoryPoint, SystemMemory } from "../types";
+import { fmtBytes, fmtGrowth, fmtLoad, fmtPct, PRESSURE_LABEL } from "../format";
+import type { HistoryPoint, HostStats, SystemMemory } from "../types";
 import { HistoryChart } from "./HistoryChart";
 
 interface Props {
   system: SystemMemory;
+  host: HostStats;
   history: HistoryPoint[];
   takenAt: number;
 }
@@ -24,8 +25,9 @@ function memTrend(history: HistoryPoint[]): number | null {
   return ((last.used - prev.used) / dt) * 60;
 }
 
-export const Header = memo(function Header({ system: s, history, takenAt }: Props) {
+export const Header = memo(function Header({ system: s, host, history, takenAt }: Props) {
   const trend = useMemo(() => memTrend(history), [history]);
+  const diskFreePct = host.disk_total > 0 ? (host.disk_free / host.disk_total) * 100 : 100;
   return (
     <header className="header">
       <div className="summary">
@@ -49,9 +51,21 @@ export const Header = memo(function Header({ system: s, history, takenAt }: Prop
           <span title="Сжатая ядром память — раньше неё не дойдёт дело до свопа">
             Сжато <b>{fmtBytes(s.compressed)}</b>
           </span>
+          <span
+            className="dim"
+            title={`Нагрузка: ${fmtLoad(host.load1)} за 1 мин, ${fmtLoad(host.load5)} за 5 мин, ${fmtLoad(host.load15)} за 15 мин`}
+          >
+            load <b>{fmtLoad(host.load1)}</b>
+          </span>
+          <span
+            className={diskFreePct < 10 ? "stat-warn" : "dim"}
+            title={host.disk_total ? `Свободно на диске ${fmtBytes(host.disk_free)} из ${fmtBytes(host.disk_total)}` : "Свободно на диске"}
+          >
+            диск <b>{fmtBytes(host.disk_free)}</b>
+          </span>
           {trend != null && (
-            <span className="dim" title="Тренд занятой памяти за последние 5 минут">
-              Тренд <b>{fmtGrowth(trend)}</b> МБ/мин
+            <span className="dim" title="Тренд занятой памяти за последние 5 минут, МБ/мин">
+              Тренд <b>{fmtGrowth(trend)}</b>
             </span>
           )}
         </div>

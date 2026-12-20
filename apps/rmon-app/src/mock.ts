@@ -9,6 +9,7 @@ import { mulberry32 } from "./random";
 import type {
   AppGroup,
   HistoryPoint,
+  HostStats,
   JournalEntry,
   KillArgs,
   KillOutcome,
@@ -260,6 +261,24 @@ function systemAt(t: number): Omit<SystemMemory, "counters"> {
   return { total: TOTAL, used, other, app, wired, compressed, cached_files, free, swap_total: SWAP_TOTAL, swap_used, pressure, available_pct };
 }
 
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Нагрузка и диск — правдоподобно и плавно, диск медленно дышит вокруг 120 ГБ. */
+function hostAt(t: number): HostStats {
+  const load1 = Math.max(0, 6 + Math.sin(t / 90) * 3 + between(-0.6, 0.6));
+  const load5 = Math.max(0, load1 * 0.82 + between(-0.4, 0.4));
+  const load15 = Math.max(0, load1 * 0.66 + between(-0.4, 0.4));
+  const diskFree = 120 * GB + Math.sin(t / 40000) * 18 * GB + between(-2, 2) * GB;
+  return {
+    load1: round1(load1),
+    load5: round1(load5),
+    load15: round1(load15),
+    disk_free: Math.round(diskFree),
+    disk_total: 500 * GB,
+    uptime_secs: 5 * 86400 + Math.floor(Math.max(0, t - now0)),
+  };
+}
+
 for (let t = now0 - HISTORY_S; t < now0; t += TICK_S) {
   const s = systemAt(t);
   history.push({ t, used: s.used, swap_used: s.swap_used, compressed: s.compressed, pressure: s.pressure });
@@ -391,6 +410,7 @@ function makeDashboard(now: number): Dashboard {
   return {
     taken_at: now,
     system: { ...s, counters: { ...counters } },
+    host: hostAt(now),
     history: history.slice(),
     groups: groupsOf(processes),
     processes,

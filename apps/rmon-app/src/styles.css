@@ -177,13 +177,13 @@ button {
 
 .header {
   display: grid;
-  grid-template-columns: minmax(440px, 1.5fr) minmax(240px, 0.75fr);
+  grid-template-columns: minmax(460px, 1.6fr) minmax(240px, 0.7fr);
   gap: 14px;
   padding: 12px 14px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-@media (max-width: 1000px) {
+@media (max-width: 1050px) {
   .header {
     grid-template-columns: 1fr;
   }
