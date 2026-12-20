@@ -761,6 +761,8 @@ pub struct GbHourRow {
     pub gb_hours: f64,
     /// Пик памяти за окно, байт.
     pub peak_mem: u64,
+    /// Строка запуска (укороченная); для групп пусто.
+    pub cmd: String,
 }
 
 /// Шаг ленты, дальше которого разрыв не засчитывается в интеграл (сон/выключение монитора).
@@ -774,7 +776,7 @@ const GBH_MAX_STEP: u64 = 3600;
 pub fn gb_hours(path: &Path, from: u64, to: u64) -> (Vec<GbHourRow>, Vec<GbHourRow>) {
     let Ok(file) = std::fs::File::open(path) else { return (Vec::new(), Vec::new()) };
     let mut groups: HashMap<String, (f64, u64)> = HashMap::new();
-    let mut procs: HashMap<(i32, u64, String), (f64, u64)> = HashMap::new();
+    let mut procs: HashMap<(i32, u64, String), (f64, u64, String)> = HashMap::new();
     let mut prev_ts: Option<u64> = None;
     let reader = BufReader::with_capacity(64 * 1024, file);
     for line in reader.lines() {
@@ -819,13 +821,17 @@ pub fn gb_hours(path: &Path, from: u64, to: u64) -> (Vec<GbHourRow>, Vec<GbHourR
         for t in &rec.top {
             let key = (t.pid, t.started_at, t.name.clone());
             let acc = procs.entry(key).or_default();
-            add(acc, t.mem);
+            acc.0 += t.mem as f64 * dt / 3600.0 / 1_073_741_824.0;
+            acc.1 = acc.1.max(t.mem);
+            if !t.cmd.is_empty() {
+                acc.2 = t.cmd.clone();
+            }
         }
     }
     let finish = |map: HashMap<String, (f64, u64)>| -> Vec<GbHourRow> {
         let mut v: Vec<GbHourRow> = map
             .into_iter()
-            .map(|(name, (gb, peak))| GbHourRow { name, pid: None, gb_hours: gb, peak_mem: peak })
+            .map(|(name, (gb, peak))| GbHourRow { name, pid: None, gb_hours: gb, peak_mem: peak, cmd: String::new() })
             .collect();
         v.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
         v
@@ -833,7 +839,7 @@ pub fn gb_hours(path: &Path, from: u64, to: u64) -> (Vec<GbHourRow>, Vec<GbHourR
     let groups_out = finish(groups);
     let mut procs_out: Vec<GbHourRow> = procs
         .into_iter()
-        .map(|((pid, _, name), (gb, peak))| GbHourRow { name, pid: Some(pid), gb_hours: gb, peak_mem: peak })
+        .map(|((pid, _, name), (gb, peak, cmd))| GbHourRow { name, pid: Some(pid), gb_hours: gb, peak_mem: peak, cmd })
         .collect();
     procs_out.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
     (groups_out, procs_out)

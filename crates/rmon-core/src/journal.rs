@@ -239,14 +239,18 @@ pub struct JournalEntry {
 
 /// Последние `limit` записей всех журналов (действия rmon и сторож), новые сверху.
 pub fn read_recent(limit: usize) -> Vec<JournalEntry> {
-    let mut out: Vec<JournalEntry> = tail_lines(&actions_path(), limit)
-        .into_iter()
-        .map(|raw| JournalEntry { source: Source::Rmon, ts: raw["ts"].as_u64(), text: action_text(&raw), raw })
-        .chain(guard_recent(limit))
-        .collect();
+    let mut out: Vec<JournalEntry> = actions_recent(limit).into_iter().chain(guard_recent(limit)).collect();
     out.sort_by_key(|e| std::cmp::Reverse(e.ts));
     out.truncate(limit);
     out
+}
+
+/// Последние `limit` записей журнала действий rmon, новые сверху.
+pub fn actions_recent(limit: usize) -> Vec<JournalEntry> {
+    tail_lines(&actions_path(), limit)
+        .into_iter()
+        .map(|raw| JournalEntry { source: Source::Rmon, ts: raw["ts"].as_u64(), text: action_text(&raw), raw })
+        .collect()
 }
 
 /// Последние `limit` событий сторожа памяти rmon, новые сверху.

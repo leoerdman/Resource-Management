@@ -4,6 +4,7 @@
 //! состояния ([`crate::timeline`]), журналов сторожа и действий ([`crate::journal`]), событий
 //! Jetsam и живого среза. Пересобирается командой `rmon report`.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::analyze::app_groups;
@@ -26,14 +27,16 @@ pub fn html_report(hours: u32) -> String {
     let (gb_groups, gb_procs) = gb_hours(&log_path(), from, now);
     let journal = journal_window(from, JOURNAL_LIMIT);
     let jetsam = jetsam_since(from);
+    let kills = kills_since(from);
     let live = live_snapshot();
 
     let mut out = String::with_capacity(128 * 1024);
     out.push_str(&head(hours));
-    out.push_str(&summary(&report, &gb_groups, &jetsam));
+    out.push_str(&summary(&report, &gb_groups, &jetsam, &kills));
     out.push_str(&chart(&report));
     out.push_str(&episodes(&report));
     out.push_str(&rankings(&gb_groups, &gb_procs));
+    out.push_str(&kills_section(&kills));
     out.push_str(&guard_journal(&journal));
     out.push_str(&jetsam_section(&jetsam));
     out.push_str(&now_section(&live));
@@ -94,7 +97,12 @@ footer{max-width:1280px;margin:40px auto 60px;padding:0 40px;color:var(--dim);fo
 
 // ───────────────────────── сводка ─────────────────────────
 
-fn summary(r: &HistoryReport, gb_groups: &[crate::timeline::GbHourRow], jetsam: &[JetsamEvent]) -> String {
+fn summary(
+    r: &HistoryReport,
+    gb_groups: &[crate::timeline::GbHourRow],
+    jetsam: &[JetsamEvent],
+    kills: &[Kill],
+) -> String {
     let mut peak_used = 0u64;
     let mut peak_swap = 0u64;
     let mut min_avail = 100u8;
@@ -105,12 +113,14 @@ fn summary(r: &HistoryReport, gb_groups: &[crate::timeline::GbHourRow], jetsam: 
     }
     let critical = r.episodes.iter().filter(|e| e.pressure == Pressure::Critical).count();
     let top = gb_groups.first();
+    let freed: u64 = kills.iter().map(|k| k.reclaimed).sum();
     let cards = [
         ("Эпизоды давления", r.episodes.len().to_string(), format!("критических: {critical}")),
         ("Пик занято", fmt::bytes(peak_used), String::new()),
         ("Пик свопа", fmt::bytes(peak_swap), String::new()),
         ("Минимум доступно", format!("{} %", min_avail), String::new()),
         ("Событий Jetsam", jetsam.len().to_string(), String::new()),
+        ("Снято процессов", kills.len().to_string(), format!("освобождено {}", fmt::bytes(freed))),
         (
             "Лидер по ГБ·ч",
             top.map_or("—".to_string(), |t| t.name.clone()),
@@ -236,14 +246,24 @@ fn rankings(gb_groups: &[crate::timeline::GbHourRow], gb_procs: &[crate::timelin
     let procs: String = gb_procs
         .iter()
         .take(15)
-        .map(|p| format!("<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>", p.pid.map_or_else(String::new, |v| v.to_string()), p.name, gb(p.gb_hours), fmt::bytes(p.peak_mem)))
+        .map(|p| {
+            format!(
+                "<tr><td>{}</td><td class=\"strong\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"dim\" title=\"{}\">{}</td></tr>",
+                p.pid.map_or_else(String::new, |v| v.to_string()),
+                esc(&p.name),
+                gb(p.gb_hours),
+                fmt::bytes(p.peak_mem),
+                esc(&p.cmd),
+                esc(&clip(&p.cmd, 60)),
+            )
+        })
         .collect();
     let table = |rows: String, head: &str| -> String {
         if rows.is_empty() { return "<p class=\"dim\">Нет данных.</p>".to_string(); }
         format!("<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
     };
     let g = table(groups, "<th>Группа</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик памяти</th>");
-    let p = table(procs, "<th>pid</th><th>Процесс</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик памяти</th>");
+    let p = table(procs, "<th>pid</th><th>Процесс</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик</th><th>Команда</th>");
     format!(
         "<section><h2>Топ групп и процессов по ГБ·ч</h2><p class=\"dim\">ГБ·ч — интеграл памяти по времени: сколько памяти × часов занял объект за период.</p>{g}<p></p>{p}</section>"
     )
@@ -266,6 +286,63 @@ fn guard_journal(entries: &[crate::journal::JournalEntry]) -> String {
     }
     format!(
         "<section><h2>Журнал сторожа и действий</h2><table><thead><tr><th>Время</th><th>Источник</th><th>Событие</th></tr></thead><tbody>{rows}</tbody></table></section>"
+    )
+}
+
+// ───────────────────────── снятия ─────────────────────────
+
+struct Kill {
+    when: String,
+    name: String,
+    pid: i64,
+    reclaimed: u64,
+}
+
+fn kills_since(from: u64) -> Vec<Kill> {
+    crate::journal::actions_recent(4000)
+        .into_iter()
+        .filter(|e| e.ts.is_some_and(|ts| ts >= from))
+        .filter(|e| e.raw["exited"].as_bool() == Some(true))
+        .map(|e| Kill {
+            when: e.ts.map_or_else(|| "—".to_string(), fmt_ts),
+            name: e.raw["name"].as_str().unwrap_or("?").to_string(),
+            pid: e.raw["pid"].as_i64().unwrap_or(0),
+            reclaimed: e.raw["reclaimed"].as_u64().unwrap_or(0),
+        })
+        .collect()
+}
+
+fn kills_section(kills: &[Kill]) -> String {
+    if kills.is_empty() {
+        return "<section><h2>Снятия сторожа и rmon</h2><p class=\"dim\">За период ничего не снимали.</p></section>".to_string();
+    }
+    let mut by_name: HashMap<&str, (usize, u64)> = HashMap::new();
+    for k in kills {
+        let e = by_name.entry(k.name.as_str()).or_default();
+        e.0 += 1;
+        e.1 += k.reclaimed;
+    }
+    let mut names: Vec<(&str, (usize, u64))> = by_name.into_iter().collect();
+    names.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(b.1.1.cmp(&a.1.1)));
+    let mut agg = String::new();
+    for (name, (n, mb)) in names.into_iter().take(10) {
+        agg.push_str(&format!("<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>", esc(name), n, fmt::bytes(mb)));
+    }
+    let mut rows = String::new();
+    for k in kills.iter().rev().take(60) {
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            k.when,
+            esc(&k.name),
+            k.pid,
+            fmt::bytes(k.reclaimed),
+        ));
+    }
+    format!(
+        "<section><h2>Снятия сторожа и rmon</h2><div style=\"display:grid;grid-template-columns:1.3fr 1fr;gap:18px;align-items:start\">\
+<div><table><thead><tr><th>Когда</th><th>Процесс</th><th class=\"num\">pid</th><th class=\"num\">Освобождено</th></tr></thead><tbody>{rows}</tbody></table></div>\
+<div><table><thead><tr><th>Кого снимали чаще</th><th class=\"num\">раз</th><th class=\"num\">всего</th></tr></thead><tbody>{agg}</tbody></table></div>\
+</div></section>"
     )
 }
 
@@ -495,7 +572,23 @@ fn journal_window(from: u64, limit: usize) -> Vec<crate::journal::JournalEntry> 
     out
 }
 
-// ───────────────────────── время ─────────────────────────
+// ───────────────────────── время и текст ─────────────────────────
+
+/// Укоротить строку по символам (последний символ — «…»).
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// Экранировать текст для HTML.
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
 
 /// Локальное время «2026-12-20 15:54» из unix-секунд.
 #[cfg(unix)]
