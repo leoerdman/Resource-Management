@@ -148,9 +148,9 @@ fn tray_glyph(n: u32, arc: (u8, u8, u8), needle: (u8, u8, u8)) -> Image<'static>
     let ro = rm + half;
     let cap = half;
     let ang = 52.5f32.to_radians();
-    let tip_r = 0.5525 * nf;
-    let tip = (cx + tip_r * ang.cos(), cy - tip_r * ang.sin());
     let nw = 0.015625 * nf;
+    let tip_r = rm - nw;
+    let tip = (cx + tip_r * ang.cos(), cy - tip_r * ang.sin());
     let p180 = (cx - rm, cy);
     let p0 = (cx + rm, cy);
 
@@ -649,7 +649,7 @@ mod tests {
         let arc = pixel(&img, 6, 30);
         assert_eq!((arc.0, arc.1, arc.2), (0, 0, 0));
         assert!(arc.3 > 0, "дуга должна быть нарисована");
-        let needle = pixel(&img, 37, 11);
+        let needle = pixel(&img, 28, 22);
         assert_eq!((needle.0, needle.1, needle.2), (0, 0, 0));
         assert!(needle.3 > 0, "стрелка должна быть нарисована");
     }
@@ -659,7 +659,7 @@ mod tests {
         let img = tray_pressure(Pressure::Critical);
         let arc = pixel(&img, 6, 30);
         assert_eq!((arc.0, arc.1, arc.2), ICON_RED);
-        let needle = pixel(&img, 37, 11);
+        let needle = pixel(&img, 28, 22);
         assert_eq!((needle.0, needle.1, needle.2), ICON_WHITE);
         assert!(needle.3 > 0);
     }
