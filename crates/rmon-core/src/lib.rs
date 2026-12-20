@@ -22,6 +22,7 @@ pub mod model;
 pub mod monitor;
 pub mod platform;
 pub mod policy;
+pub mod report;
 pub mod settings;
 pub mod timeline;
 

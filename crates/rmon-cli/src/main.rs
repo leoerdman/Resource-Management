@@ -97,6 +97,15 @@ enum Cmd {
         #[arg(long, default_value_t = 120)]
         hours: u32,
     },
+    /// Самодостаточный HTML-отчёт за период (графики, эпизоды, ГБ·ч, Jetsam, «что делать»).
+    Report {
+        /// Сколько часов охватить (1…720).
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+        /// Куда записать; по умолчанию — stdout.
+        #[arg(long)]
+        output: Option<std::path::PathBuf>,
+    },
     /// Настройки: где лежат, что действует, какие правила не разобрались.
     Config,
     /// Сторож памяти: в красной зоне сам снимает самый большой прогон.
@@ -158,6 +167,7 @@ fn run(cli: Cli, paint: Paint) -> Result<()> {
         Cmd::Why { pid } => why(json, pid, paint),
         Cmd::Kill { pid, confirm, hard, dry_run, reason } => kill(json, pid, confirm, hard, dry_run, reason),
         Cmd::History { hours } => history(hours, json, paint),
+        Cmd::Report { hours, output } => report(hours, output),
         Cmd::Config => show_config(json),
         Cmd::Guard { action } => guard_cmd(json, action.unwrap_or(GuardCmd::Status), paint),
         Cmd::Mcp => rmon_mcp::serve(),
@@ -446,6 +456,18 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
             place,
             ago(p.peak_ts)
         );
+    }
+    Ok(())
+}
+
+fn report(hours: u32, output: Option<std::path::PathBuf>) -> Result<()> {
+    let html = rmon_core::report::html_report(hours);
+    match output {
+        Some(path) => {
+            std::fs::write(&path, html).with_context(|| format!("записать {}", path.display()))?;
+            eprintln!("отчёт: {}", path.display());
+        }
+        None => println!("{html}"),
     }
     Ok(())
 }

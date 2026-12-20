@@ -750,6 +750,95 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
     report
 }
 
+/// ГБ·ч одной строки рейтинга: имя и пик памяти для подписи.
+#[derive(Debug, Clone)]
+pub struct GbHourRow {
+    /// Имя группы или процесса.
+    pub name: String,
+    /// pid — для процесса, `None` — для группы.
+    pub pid: Option<i32>,
+    /// Интеграл памяти по времени, ГБ·ч.
+    pub gb_hours: f64,
+    /// Пик памяти за окно, байт.
+    pub peak_mem: u64,
+}
+
+/// Шаг ленты, дальше которого разрыв не засчитывается в интеграл (сон/выключение монитора).
+const GBH_MAX_STEP: u64 = 3600;
+
+/// Топ групп и процессов по ГБ·ч за окно — интеграл памяти по времени, для HTML-отчёта.
+///
+/// Записи читаются потоково, память каждой записи относится к интервалу до предыдущей
+/// (разрыв дольше [`GBH_MAX_STEP`] не засчитывается). Группы старых записей (без `groups`)
+/// восстанавливаются по топу процессов — тем же правилом, что в [`report_at`].
+pub fn gb_hours(path: &Path, from: u64, to: u64) -> (Vec<GbHourRow>, Vec<GbHourRow>) {
+    let Ok(file) = std::fs::File::open(path) else { return (Vec::new(), Vec::new()) };
+    let mut groups: HashMap<String, (f64, u64)> = HashMap::new();
+    let mut procs: HashMap<(i32, u64, String), (f64, u64)> = HashMap::new();
+    let mut prev_ts: Option<u64> = None;
+    let reader = BufReader::with_capacity(64 * 1024, file);
+    for line in reader.lines() {
+        let Ok(line) = line else { continue };
+        if let Some(ts) = prefix_ts(&line)
+            && (ts < from || ts > to)
+        {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<RawRecord>(&line) else { continue };
+        if rec.ts < from || rec.ts > to || rec.ts == 0 {
+            continue;
+        }
+        let dt = prev_ts.map_or(0, |prev| (rec.ts.saturating_sub(prev)).min(GBH_MAX_STEP)) as f64;
+        prev_ts = Some(rec.ts);
+        if dt == 0.0 {
+            continue;
+        }
+        let add = |acc: &mut (f64, u64), mem: u64| {
+            acc.0 += mem as f64 * dt / 3600.0 / 1_073_741_824.0;
+            acc.1 = acc.1.max(mem);
+        };
+        if !rec.groups.is_empty() {
+            for g in &rec.groups {
+                if g.name.is_empty() {
+                    continue;
+                }
+                let acc = groups.entry(g.name.clone()).or_default();
+                add(acc, g.mem);
+            }
+        } else {
+            let mut by_group: HashMap<&str, u64> = HashMap::new();
+            for t in &rec.top {
+                let g = t.group.as_deref().unwrap_or(&t.name);
+                *by_group.entry(g).or_default() += t.mem;
+            }
+            for (name, mem) in by_group {
+                let acc = groups.entry(name.to_string()).or_default();
+                add(acc, mem);
+            }
+        }
+        for t in &rec.top {
+            let key = (t.pid, t.started_at, t.name.clone());
+            let acc = procs.entry(key).or_default();
+            add(acc, t.mem);
+        }
+    }
+    let finish = |map: HashMap<String, (f64, u64)>| -> Vec<GbHourRow> {
+        let mut v: Vec<GbHourRow> = map
+            .into_iter()
+            .map(|(name, (gb, peak))| GbHourRow { name, pid: None, gb_hours: gb, peak_mem: peak })
+            .collect();
+        v.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
+        v
+    };
+    let groups_out = finish(groups);
+    let mut procs_out: Vec<GbHourRow> = procs
+        .into_iter()
+        .map(|((pid, _, name), (gb, peak))| GbHourRow { name, pid: Some(pid), gb_hours: gb, peak_mem: peak })
+        .collect();
+    procs_out.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
+    (groups_out, procs_out)
+}
+
 /// `ts` из начала новой строки ленты: `{"ts":123,...`.
 fn prefix_ts(line: &str) -> Option<u64> {
     let rest = line.strip_prefix("{\"ts\":")?;
