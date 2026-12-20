@@ -482,9 +482,23 @@ fn open_path(path: &std::path::Path) -> Result<(), String> {
     cmd.arg(path).spawn().map(|_| ()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// macOS убивает процесс WebContent окна (краш, нехватка памяти, зависший GPU-процесс) — без
+/// перезагрузки страницы окно остаётся пустым. Перезагружаем сами: штатный обработчик Tauri молча
+/// пропускает перезагрузку, если в этот момент занят список окон.
+#[cfg(target_os = "macos")]
+fn on_web_content_terminated(webview: &tauri::Webview) {
+    eprintln!("rmon: процесс страницы окна «{}» завершился — перезагружаю", webview.label());
+    if let Err(e) = webview.reload() {
+        eprintln!("rmon: окно не перезагрузилось: {e}");
+    }
+}
+
 /// Точка входа приложения.
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(on_web_content_terminated);
+    let app = builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())

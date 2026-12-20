@@ -44,26 +44,14 @@ export default function App() {
   const toastId = useRef(0);
   const tablistRef = useRef<HTMLElement>(null);
 
-  // Subscribe to dashboards. The backend only pushes while the window is visible; the hidden
-  // check here also covers the browser mock.
+  // Subscribe to dashboards. Whether the window is on screen is decided by the backend alone (it
+  // pushes only while the window is visible): `document.hidden` stays stale after WebKit restarts
+  // the page's web process, and trusting it here left the window stuck on «Загрузка…».
   useEffect(() => {
     let alive = true;
     let off: (() => void) | null = null;
-    let pending: Dashboard | null = null;
-    const apply = (d: Dashboard) => {
-      if (!alive) return;
-      if (document.hidden) pending = d;
-      else setDash(d);
-    };
-    const onVisible = () => {
-      if (!document.hidden && pending) {
-        setDash(pending);
-        pending = null;
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
     backend()
-      .then((b) => b.subscribe(apply))
+      .then((b) => b.subscribe((d) => alive && setDash(d)))
       .then((unsub) => {
         if (alive) off = unsub;
         else unsub();
@@ -72,7 +60,6 @@ export default function App() {
     return () => {
       alive = false;
       off?.();
-      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 

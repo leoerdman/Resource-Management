@@ -434,9 +434,13 @@ const journal: JournalEntry[] = [
 const listeners = new Set<(d: Dashboard) => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
+/** Like the real backend: dashboards go out only while the page is visible, the latest one on return. */
 function publish() {
+  if (document.hidden) return;
   for (const l of listeners) l(current);
 }
+
+document.addEventListener("visibilitychange", publish);
 
 function ensureTimer() {
   if (timer) return;
