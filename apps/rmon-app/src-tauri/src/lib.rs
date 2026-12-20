@@ -122,25 +122,105 @@ fn on_guard_event(app: &AppHandle, ev: &GuardEvent) {
     }
 }
 
-/// Кружок цвета давления, 36×36 RGBA со сглаженным краем.
-fn pressure_icon(p: Pressure) -> Image<'static> {
-    let (r, g, b) = match p {
-        Pressure::Normal => (52u8, 199u8, 89u8),
-        Pressure::Warning => (255, 204, 0),
-        Pressure::Critical => (255, 59, 48),
-    };
-    let n = 36u32;
-    let c = (n as f32 - 1.0) / 2.0;
-    let rad = n as f32 * 0.36;
+/// Цвета иконки: три зоны дуги-спидометра и стрелка (дизайн-токены полосы C).
+const ICON_GREEN: (u8, u8, u8) = (0x2B, 0xC4, 0x6B);
+const ICON_YELLOW: (u8, u8, u8) = (0xFF, 0xC4, 0x00);
+const ICON_RED: (u8, u8, u8) = (0xEE, 0x44, 0x44);
+const ICON_WHITE: (u8, u8, u8) = (0xF0, 0xF2, 0xF5);
+
+fn pressure_color(p: Pressure) -> (u8, u8, u8) {
+    match p {
+        Pressure::Normal => ICON_GREEN,
+        Pressure::Warning => ICON_YELLOW,
+        Pressure::Critical => ICON_RED,
+    }
+}
+
+/// Значок строки меню: дуга-спидометр 180° со стрелкой, прозрачный фон.
+/// Один глиф на оба режима — `arc`/`needle` задают template-чернила или цвет давления.
+fn tray_glyph(n: u32, arc: (u8, u8, u8), needle: (u8, u8, u8)) -> Image<'static> {
+    let nf = n as f32;
+    let cx = 0.5 * nf;
+    let cy = 0.6848 * nf;
+    let rm = 0.3716 * nf;
+    let half = 0.04085 * nf;
+    let ri = rm - half;
+    let ro = rm + half;
+    let cap = half;
+    let ang = 52.5f32.to_radians();
+    let tip_r = 0.5525 * nf;
+    let tip = (cx + tip_r * ang.cos(), cy - tip_r * ang.sin());
+    let nw = 0.015625 * nf;
+    let p180 = (cx - rm, cy);
+    let p0 = (cx + rm, cy);
+
+    const SS: u32 = 4;
     let mut px = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
-            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-            let a = (rad + 0.5 - d).clamp(0.0, 1.0);
-            px.extend_from_slice(&[r, g, b, (a * 255.0) as u8]);
+            let mut arc_cov = 0u32;
+            let mut needle_cov = 0u32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let qx = x as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let qy = y as f32 + (sy as f32 + 0.5) / SS as f32;
+                    if seg_dist(qx, qy, cx, cy, tip.0, tip.1) <= nw {
+                        needle_cov += 1;
+                        continue;
+                    }
+                    let dx = qx - cx;
+                    let dy = qy - cy;
+                    let r = (dx * dx + dy * dy).sqrt();
+                    let in_band = qy <= cy && ri <= r && r <= ro;
+                    let in_cap = dist(qx - p180.0, qy - p180.1) <= cap
+                        || dist(qx - p0.0, qy - p0.1) <= cap;
+                    if in_band || in_cap {
+                        arc_cov += 1;
+                    }
+                }
+            }
+            let (r, g, b, a) = if needle_cov > 0 {
+                (needle.0, needle.1, needle.2, needle_cov * 255 / (SS * SS))
+            } else if arc_cov > 0 {
+                (arc.0, arc.1, arc.2, arc_cov * 255 / (SS * SS))
+            } else {
+                (0, 0, 0, 0)
+            };
+            px.extend_from_slice(&[r, g, b, a as u8]);
         }
     }
     Image::new_owned(px, n, n)
+}
+
+/// Template-версия (чёрное на прозрачном): систему красит сама, `icon_as_template`.
+fn tray_template() -> Image<'static> {
+    tray_glyph(44, (0, 0, 0), (0, 0, 0))
+}
+
+/// Цветная версия: дуга в цвет текущего давления, стрелка белая.
+fn tray_pressure(p: Pressure) -> Image<'static> {
+    tray_glyph(44, pressure_color(p), ICON_WHITE)
+}
+
+fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let wx = px - ax;
+    let wy = py - ay;
+    let c1 = vx * wx + vy * wy;
+    if c1 <= 0.0 {
+        return dist(px - ax, py - ay);
+    }
+    let c2 = vx * vx + vy * vy;
+    if c2 <= c1 {
+        return dist(px - bx, py - by);
+    }
+    let t = c1 / c2;
+    dist(px - (ax + t * vx), py - (ay + t * vy))
+}
+
+fn dist(dx: f32, dy: f32) -> f32 {
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// Пересчитать видимое на значке. `d = None` — изменилось только состояние сторожа.
@@ -178,7 +258,7 @@ fn update_tray(app: &AppHandle, state: &AppState, d: Option<&Dashboard>) {
     if cur.pressure != next.pressure
         && let Some(p) = next.pressure
     {
-        let _ = tray.set_icon(Some(pressure_icon(p)));
+        let _ = tray.set_icon_with_as_template(Some(tray_pressure(p)), false);
     }
     if cur.title != next.title {
         #[cfg(target_os = "macos")]
@@ -442,7 +522,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             TrayIconBuilder::with_id("main")
-                .icon(pressure_icon(Pressure::Normal))
+                .icon(tray_template())
+                .icon_as_template(true)
                 .tooltip("Resource Monitor")
                 .menu(&build_menu(&handle, &TrayView::default())?)
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
