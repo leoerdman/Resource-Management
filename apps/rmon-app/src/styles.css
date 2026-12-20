@@ -6,13 +6,13 @@
   --border: rgba(0, 0, 0, 0.1);
   --text: #1d1d1f;
   --dim: #6e6e73;
-  --accent: #0a84ff;
+  --accent: #007aff;
   --hover: rgba(0, 0, 0, 0.04);
-  --green: #28a745;
-  --yellow: #c99400;
-  --red: #e0352b;
-  --orange: #e8730c;
-  --purple: #8e5cd9;
+  --green: #1e7e34;
+  --yellow: #8a6500;
+  --red: #c1271d;
+  --orange: #a34e00;
+  --purple: #6a3fb5;
   --c-app: #0a84ff;
   --c-wired: #e8730c;
   --c-compressed: #8e5cd9;
@@ -23,13 +23,13 @@
   --c-swap: #d0418c;
   --band-warning: rgba(240, 180, 0, 0.18);
   --band-critical: rgba(224, 53, 43, 0.2);
-  --accent-soft: rgba(10, 132, 255, 0.15);
-  --orange-soft: rgba(232, 115, 12, 0.14);
-  --orange-soft2: rgba(232, 115, 12, 0.45);
-  --red-soft: rgba(224, 53, 43, 0.14);
-  --yellow-soft: rgba(201, 148, 0, 0.16);
-  --purple-soft: rgba(142, 92, 217, 0.15);
-  --green-soft: rgba(40, 167, 69, 0.2);
+  --accent-soft: rgba(0, 122, 255, 0.15);
+  --orange-soft: rgba(163, 78, 0, 0.14);
+  --orange-soft2: rgba(163, 78, 0, 0.45);
+  --red-soft: rgba(193, 39, 29, 0.14);
+  --yellow-soft: rgba(138, 101, 0, 0.16);
+  --purple-soft: rgba(106, 63, 181, 0.15);
+  --green-soft: rgba(30, 126, 52, 0.2);
   --dim-soft: rgba(110, 110, 115, 0.35);
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
 }
@@ -200,10 +200,28 @@ button {
   display: flex;
   flex-wrap: nowrap;
   align-items: baseline;
-  gap: 4px 8px;
-  font-size: 12.5px;
+  gap: 4px 6px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
+}
+/* Подпись приглушённая, значение жирное — один стиль для всех показателей шапки. */
+.stats > span:not(.pressure) {
+  color: var(--dim);
+  font-weight: 400;
+}
+.stats > span b {
+  color: var(--text);
+  font-weight: 600;
+}
+.stats > span.stat-warn b {
+  color: var(--yellow);
+}
+.stats > span.trend-up b {
+  color: var(--orange);
+}
+.stats > span.trend-down b {
+  color: var(--green);
 }
 
 .pressure {

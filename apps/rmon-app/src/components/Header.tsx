@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { fmtBytes, fmtGrowth, fmtLoad, fmtPct, PRESSURE_LABEL } from "../format";
+import { fmtBytes, fmtGb, fmtGrowth, fmtLoad, fmtPct, plural, PRESSURE_LABEL } from "../format";
 import type { HistoryPoint, HostStats, SystemMemory } from "../types";
 import { HistoryChart } from "./HistoryChart";
 
@@ -28,6 +28,12 @@ function memTrend(history: HistoryPoint[]): number | null {
 export const Header = memo(function Header({ system: s, host, history, takenAt }: Props) {
   const trend = useMemo(() => memTrend(history), [history]);
   const diskFreePct = host.disk_total > 0 ? (host.disk_free / host.disk_total) * 100 : 100;
+  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 0 : 0;
+  const loadHot = cores > 0 && host.load1 > cores;
+  const trendDir = trend == null ? null : trend > 50 * 1024 ? "рост" : trend < -50 * 1024 ? "спад" : "ровно";
+  const loadTitle =
+    `Нагрузка: ${fmtLoad(host.load1)} за 1 мин, ${fmtLoad(host.load5)} за 5 мин, ${fmtLoad(host.load15)} за 15 мин` +
+    (cores ? ` · ${cores} ${plural(cores, "ядро", "ядра", "ядер")}` : "");
   return (
     <header className="header">
       <div className="summary">
@@ -39,8 +45,8 @@ export const Header = memo(function Header({ system: s, host, history, takenAt }
           <span title={`Занято ${fmtBytes(s.used)} из ${fmtBytes(s.total)}`}>
             Занято <b>{fmtBytes(s.used)}</b>
           </span>
-          <span className={s.available_pct < 15 ? "stat-warn" : "dim"} title="Доля свободной и кэшируемой памяти">
-            доступно {fmtPct(s.available_pct)} %
+          <span className={s.available_pct < 15 ? "stat-warn" : undefined} title="Доля свободной и кэшируемой памяти">
+            доступно <b>{fmtPct(s.available_pct)} %</b>
           </span>
           <span
             className={s.swap_used > 0 ? "stat-warn" : undefined}
@@ -48,24 +54,21 @@ export const Header = memo(function Header({ system: s, host, history, takenAt }
           >
             Своп <b>{fmtBytes(s.swap_used)}</b>
           </span>
-          <span title="Сжатая ядром память — раньше неё не дойдёт дело до свопа">
-            Сжато <b>{fmtBytes(s.compressed)}</b>
+          <span className={loadHot ? "stat-warn" : undefined} title={loadTitle}>
+            Load <b>{fmtLoad(host.load1)}</b>
           </span>
           <span
-            className="dim"
-            title={`Нагрузка: ${fmtLoad(host.load1)} за 1 мин, ${fmtLoad(host.load5)} за 5 мин, ${fmtLoad(host.load15)} за 15 мин`}
-          >
-            load <b>{fmtLoad(host.load1)}</b>
-          </span>
-          <span
-            className={diskFreePct < 10 ? "stat-warn" : "dim"}
+            className={diskFreePct < 10 ? "stat-warn" : undefined}
             title={host.disk_total ? `Свободно на диске ${fmtBytes(host.disk_free)} из ${fmtBytes(host.disk_total)}` : "Свободно на диске"}
           >
-            диск <b>{fmtBytes(host.disk_free)}</b>
+            диск свободно <b>{fmtGb(host.disk_free)}</b> из {fmtGb(host.disk_total)} ГБ
           </span>
           {trend != null && (
-            <span className="dim" title="Тренд занятой памяти за последние 5 минут, МБ/мин">
-              Тренд <b>{fmtGrowth(trend)}</b>
+            <span
+              className={trendDir === "рост" ? "trend-up" : trendDir === "спад" ? "trend-down" : undefined}
+              title="Тренд занятой памяти за последние 5 минут"
+            >
+              {trendDir === "ровно" ? "ровно" : <>{trendDir} <b>{fmtGrowth(trend)} МБ/мин</b></>}
             </span>
           )}
         </div>
