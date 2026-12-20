@@ -198,10 +198,12 @@ button {
 
 .stats {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: 4px 16px;
   font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .pressure {
@@ -509,6 +511,21 @@ button {
   color: var(--dim);
 }
 
+/* ---------- tables (shared) ---------- */
+
+/* Вертикальные разделители во всех таблицах — одно правило (SSOT), не копия по селекторам. */
+.prow > div + div,
+.srow > * + *,
+.gproc > * + *,
+.group-head > * + *,
+.jline > * + *,
+.gev > * + *,
+.gev > .btn-link,
+.history-table th + th,
+.history-table td + td {
+  border-left: 1px solid var(--border);
+}
+
 /* ---------- suspects ---------- */
 
 .cards {
@@ -734,21 +751,24 @@ button {
 }
 .gproc {
   display: grid;
-  grid-template-columns: 56px minmax(120px, 1fr) 70px 60px 60px 80px 130px 56px;
+  grid-template-columns: 56px minmax(120px, 1fr) 70px 60px 60px 80px 130px 60px;
   gap: 0;
   align-items: center;
   height: 26px;
   font-size: 12px;
+  white-space: nowrap;
 }
 .gproc > * {
   min-width: 0;
   padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gproc > *:first-child {
   padding-left: 0;
 }
-.gproc > * + * {
-  border-left: 1px solid var(--border);
+.gproc > .act {
+  overflow: visible;
 }
 .gproc .name,
 .prow .name {
@@ -807,9 +827,6 @@ button {
 }
 .prow > div:last-child {
   padding-right: 0;
-}
-.prow > div + div {
-  border-left: 1px solid var(--border);
 }
 .pbody .prow:nth-child(even) {
   background: var(--hover);
@@ -886,11 +903,20 @@ button {
 }
 .jline {
   display: flex;
-  gap: 10px;
+  gap: 0;
   align-items: center;
   white-space: nowrap;
   overflow: hidden;
   height: 22px;
+}
+.jline > * {
+  padding: 0 10px;
+}
+.jline > *:first-child {
+  padding-left: 0;
+}
+.jline > *:last-child {
+  padding-right: 0;
 }
 .jtime {
   flex: none;
@@ -1033,9 +1059,11 @@ button {
   z-index: 1;
 }
 .history-table td {
+  height: 27px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border);
-  vertical-align: top;
+  vertical-align: middle;
+  line-height: 17px;
   white-space: nowrap;
 }
 .history-table tbody tr:last-child td {
@@ -1047,10 +1075,6 @@ button {
 .history-table th.num,
 .history-table td.num {
   text-align: right;
-}
-.history-table th + th,
-.history-table td + td {
-  border-left: 1px solid var(--border);
 }
 .history-table .nowrap {
   white-space: nowrap;
@@ -1069,9 +1093,11 @@ button {
 }
 .hzone {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 0 7px;
   border-radius: 9px;
   font-size: 11px;
+  line-height: 17px;
+  vertical-align: middle;
   font-weight: 600;
 }
 .hzone-red {
@@ -1225,9 +1251,6 @@ button {
 }
 .srow > *:last-child {
   padding-right: 0;
-}
-.srow > * + * {
-  border-left: 1px solid var(--border);
 }
 .srow:hover {
   background: var(--hover);
@@ -1835,30 +1858,42 @@ code {
 }
 .gev {
   display: flex;
-  gap: 12px;
+  gap: 0;
   align-items: center;
-  padding: 5px 4px;
+  padding: 5px 0;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
   overflow: hidden;
 }
 .gev > * {
   min-width: 0;
+  padding: 0 10px;
+}
+.gev > *:first-child {
+  padding-left: 0;
+}
+.gev > *:last-child {
+  padding-right: 0;
+}
+.gtime {
+  flex: none;
+  width: 100px;
+  font-size: 12px;
+  padding-top: 1px;
 }
 .gbody {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
 }
-.ev-novictim .gbody {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow: hidden;
+.gbody code {
+  word-break: break-all;
 }
-.ev-novictim .gbody > div {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.ev-novictim {
+  flex-wrap: wrap;
 }
 .ev-novictim .btn-link {
   flex: none;
@@ -1866,27 +1901,7 @@ code {
 }
 .ev-novictim.open {
   white-space: normal;
-  height: auto;
-}
-.ev-novictim.open .gbody {
-  flex-wrap: wrap;
-}
-.gtime {
-  flex: none;
-  width: 92px;
-  font-size: 12px;
-  padding-top: 1px;
-}
-.gbody {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  -webkit-user-select: text;
-  user-select: text;
-}
-.gbody code {
-  word-break: break-all;
+  overflow: visible;
 }
 .ev-kill {
   background: var(--red-soft);
@@ -1904,16 +1919,15 @@ code {
 .gev.quiet {
   color: var(--dim);
   font-size: 12px;
-  padding: 4px 4px;
-}
-.gev.quiet .gbody {
-  display: block;
+  padding: 4px 0;
 }
 .rejected {
-  margin: 4px 0 0;
+  flex: 1 0 100%;
+  margin: 4px 0 0 120px;
   padding: 0;
   list-style: none;
   font-size: 12px;
+  white-space: normal;
 }
 .btn-link {
   align-self: flex-start;
