@@ -895,7 +895,8 @@ mod tests {
 
     #[test]
     fn a_panicking_tick_is_caught_and_monitor_rebuilds() {
-        let mut m = Monitor::with_collector(Collector::with_platform(Box::new(PanickingPlatform)), MonitorConfig::default());
+        let mut m =
+            Monitor::with_collector(Collector::with_platform(Box::new(PanickingPlatform)), MonitorConfig::default());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.tick()));
         assert!(result.is_err(), "паника платформы ловится, а не валит процесс");
         // Пересозданный монитор продолжает сбор на исправной платформе.

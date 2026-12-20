@@ -282,12 +282,9 @@ mod tests {
         let mut target = proc(42, "node", Some("/bin/node"));
         target.started_at = 1;
         let mut plat = ReusedPid { signaled: false };
-        let err = kill_with(
-            &mut plat,
-            &target,
-            KillRequest { reason: "тест".into(), confirm: true, ..Default::default() },
-        )
-        .unwrap_err();
+        let err =
+            kill_with(&mut plat, &target, KillRequest { reason: "тест".into(), confirm: true, ..Default::default() })
+                .unwrap_err();
         assert!(matches!(err, Error::IdentityMismatch { .. }), "{err}");
         assert!(!plat.signaled, "чужому процессу сигнал не посылается");
     }
