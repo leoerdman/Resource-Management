@@ -584,3 +584,39 @@ pub fn run() {
         let _ = (app, event);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(img: &Image<'_>, x: u32, y: u32) -> (u8, u8, u8, u8) {
+        let i = ((y * img.width() + x) * 4) as usize;
+        let d = img.rgba();
+        (d[i], d[i + 1], d[i + 2], d[i + 3])
+    }
+
+    #[test]
+    fn tray_template_is_monochrome_with_transparent_corners() {
+        let img = tray_template();
+        assert_eq!((img.width(), img.height()), (44, 44));
+        for (x, y) in [(0, 0), (43, 0), (0, 43), (43, 43)] {
+            assert_eq!(pixel(&img, x, y).3, 0, "угол ({x},{y}) должен быть прозрачным");
+        }
+        let arc = pixel(&img, 6, 30);
+        assert_eq!((arc.0, arc.1, arc.2), (0, 0, 0));
+        assert!(arc.3 > 0, "дуга должна быть нарисована");
+        let needle = pixel(&img, 37, 11);
+        assert_eq!((needle.0, needle.1, needle.2), (0, 0, 0));
+        assert!(needle.3 > 0, "стрелка должна быть нарисована");
+    }
+
+    #[test]
+    fn tray_pressure_colors_arc_by_pressure_with_white_needle() {
+        let img = tray_pressure(Pressure::Critical);
+        let arc = pixel(&img, 6, 30);
+        assert_eq!((arc.0, arc.1, arc.2), ICON_RED);
+        let needle = pixel(&img, 37, 11);
+        assert_eq!((needle.0, needle.1, needle.2), ICON_WHITE);
+        assert!(needle.3 > 0);
+    }
+}
