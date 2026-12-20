@@ -30,12 +30,12 @@ export const Header = memo(function Header({ system: s, history, takenAt }: Prop
     <header className="header">
       <div className="summary">
         <div className="stats">
-          <span className={`pressure p-${s.pressure}`} title={`Доступно ${s.available_pct} % памяти`}>
+          <span className={`pressure p-${s.pressure}`} title={`Давление памяти: ${PRESSURE_LABEL[s.pressure]}, доступно ${s.available_pct} %`}>
             <span className="dot" />
-            Давление {PRESSURE_LABEL[s.pressure]}
+            {PRESSURE_LABEL[s.pressure]}
           </span>
-          <span>
-            Занято <b>{fmtBytes(s.used)}</b> из {fmtBytes(s.total)}
+          <span title={`Занято ${fmtBytes(s.used)} из ${fmtBytes(s.total)}`}>
+            Занято <b>{fmtBytes(s.used)}</b>
           </span>
           <span className={s.available_pct < 15 ? "stat-warn" : "dim"} title="Доля свободной и кэшируемой памяти">
             доступно {fmtPct(s.available_pct)} %
@@ -45,7 +45,6 @@ export const Header = memo(function Header({ system: s, history, takenAt }: Prop
             title={s.swap_total ? `Своп ${fmtBytes(s.swap_used)} из ${fmtBytes(s.swap_total)}` : "Своп не выделен"}
           >
             Своп <b>{fmtBytes(s.swap_used)}</b>
-            {s.swap_total ? <span className="dim"> из {fmtBytes(s.swap_total)}</span> : null}
           </span>
           <span title="Сжатая ядром память — раньше неё не дойдёт дело до свопа">
             Сжато <b>{fmtBytes(s.compressed)}</b>
