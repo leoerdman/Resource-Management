@@ -21,7 +21,7 @@ use crate::error::{Error, Result};
 use crate::guard::runner::{self, GuardEvent, GuardHandle};
 use crate::history::History;
 use crate::kill::{KillOutcome, KillRequest, kill};
-use crate::model::{AppGroup, Pressure, ProcState, ProcessInfo, Snapshot, SystemMemory};
+use crate::model::{AppGroup, HostStats, Pressure, ProcState, ProcessInfo, Snapshot, SystemMemory};
 use crate::policy::{KillPolicy, policy_for};
 
 /// Точка графика.
@@ -114,6 +114,10 @@ pub struct Dashboard {
     pub taken_at: u64,
     /// Память системы.
     pub system: SystemMemory,
+    /// Нагрузка, диск и время с загрузки — для шапки в реальном времени.
+    pub host: HostStats,
+    /// Сводка неполная: платформа отказала в части данных (частичный снимок вместо ошибки).
+    pub degraded: bool,
     /// График за окно.
     pub history: Vec<HistoryPoint>,
     /// Приложения по убыванию памяти.
@@ -213,6 +217,10 @@ pub struct Monitor {
     policies: HashMap<(i32, u64), (u64, KillPolicy)>,
     /// Пороги — общие с ручкой, чтобы менять их на лету из настроек.
     thresholds: Arc<RwLock<Thresholds>>,
+    /// Память процесса в прошлой записи ленты — для роста между записями.
+    last_timeline_mem: HashMap<(i32, u64), u64>,
+    /// Тяжёлые процессы прошлой записи ленты: (имя, память) — для «появился/исчез».
+    last_timeline_heavy: HashMap<(i32, u64), (String, u64)>,
     ticks: u64,
 }
 
@@ -234,6 +242,8 @@ impl Monitor {
             growth: HashMap::new(),
             cwds: HashMap::new(),
             policies: HashMap::new(),
+            last_timeline_mem: HashMap::new(),
+            last_timeline_heavy: HashMap::new(),
             ticks: 0,
         }
     }
@@ -262,10 +272,15 @@ impl Monitor {
             self.growth = growth_rates(&self.history);
         }
         self.refresh_static_info(&snap);
-        let processes = snap.processes.iter().map(|p| self.row(p)).collect();
+        let generation = config::generation();
+        let processes = snap.processes.iter().map(|p| self.row(p, generation)).collect();
+        let host = self.collector.host_stats();
+        let degraded = self.collector.degraded();
         let dashboard = Dashboard {
             taken_at: snap.taken_at,
             system: snap.system,
+            host,
+            degraded,
             history: self.chart.iter().cloned().collect(),
             groups: app_groups(&snap),
             processes,
@@ -279,6 +294,7 @@ impl Monitor {
             snap.processes.iter().map(|p| (p.pid, p.started_at)).collect();
         self.cwds.retain(|k, _| alive.contains(k));
         self.policies.retain(|k, _| alive.contains(k));
+        self.last_timeline_mem.retain(|k, _| alive.contains(k));
         for p in snap.processes.iter().filter(|p| is_dev(&p.name)) {
             let key = (p.pid, p.started_at);
             if !self.cwds.contains_key(&key) {
@@ -288,8 +304,7 @@ impl Monitor {
         }
     }
 
-    fn row(&mut self, p: &ProcessInfo) -> ProcessRow {
-        let generation = config::generation();
+    fn row(&mut self, p: &ProcessInfo, generation: u64) -> ProcessRow {
         let key = (p.pid, p.started_at);
         let policy = match self.policies.get(&key) {
             Some((cached_gen, pol)) if *cached_gen == generation => pol.clone(),
@@ -331,9 +346,36 @@ impl Monitor {
                 self.cwds.insert(key, cwd);
             }
         }
-        let host = self.collector.host_stats();
+        // Рост памяти между записями и события жизни тяжёлых процессов (≥ 1 ГБ).
+        let mut growths: HashMap<(i32, u64), i64> = HashMap::new();
+        let mut events: Vec<String> = Vec::new();
+        let mut heavy: HashMap<(i32, u64), (String, u64)> = HashMap::new();
+        for p in &top {
+            let key = (p.pid, p.started_at);
+            let mem = p.reclaim();
+            if let Some(prev) = self.last_timeline_mem.get(&key) {
+                growths.insert(key, mem as i64 - *prev as i64);
+            }
+            self.last_timeline_mem.insert(key, mem);
+            if mem >= crate::model::GIB {
+                heavy.insert(key, (p.name.clone(), mem));
+            }
+        }
+        for (key, (name, mem)) in &heavy {
+            if !self.last_timeline_heavy.contains_key(key) {
+                events.push(format!("появился {name} {}", crate::fmt::bytes(*mem)));
+            }
+        }
+        for (key, (name, mem)) in &self.last_timeline_heavy {
+            if !heavy.contains_key(key) {
+                events.push(format!("исчез {name} {}", crate::fmt::bytes(*mem)));
+            }
+        }
+        self.last_timeline_heavy = heavy;
+        // Нагрузка и диск — уже в сводке этого тика (`d.host`), повторно не собираем.
         let brief = guard.map(|g| g.brief());
-        crate::timeline::encode_record(d, snap, &top, &self.cwds, host, brief.as_ref())
+        let extras = crate::timeline::RecordExtras { growths, events };
+        crate::timeline::encode_record(d, snap, &top, &self.cwds, d.host, brief.as_ref(), &extras)
     }
 
     /// Подробности процесса по итогу шага (для разовых прогонов, например `rmon why`).
@@ -708,9 +750,17 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
                         if let Some(g) = &worker.guard {
                             g.feed(snapshot.clone());
                         }
-                        let every = config::global().logs.timeline_every_secs;
-                        // При повышенном давлении пишем чаще: не реже раза в 10 с.
-                        let step = if dashboard.system.pressure != Pressure::Normal { every.min(10) } else { every };
+                        let cfg = config::global();
+                        let every = cfg.logs.timeline_every_secs;
+                        // В жёлтой/красной зоне сторожа пишем чаще: не реже раза в 10 с.
+                        // Зона — единый источник истины (`guard::judge_zone`), а не отдельное условие.
+                        let step = if crate::guard::judge_zone(&dashboard.system, &cfg.guard.red).0
+                            != crate::guard::Zone::Green
+                        {
+                            every.min(10)
+                        } else {
+                            every
+                        };
                         if monitor.cfg.timeline
                             && every > 0
                             && dashboard.taken_at.saturating_sub(last_timeline) >= step
@@ -746,6 +796,43 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Платформа, отказывающая в списке процессов — как macOS под памятью-давлением.
+    struct NoProcesses;
+
+    impl crate::platform::Platform for NoProcesses {
+        fn system_memory(&self) -> crate::Result<SystemMemory> {
+            Ok(SystemMemory { total: 24 * crate::model::GIB, ..SystemMemory::default() })
+        }
+
+        fn processes(&mut self) -> crate::Result<Vec<crate::platform::ProcessSample>> {
+            Err(Error::Invalid { what: "proc_listallpids", detail: "нет памяти".into() })
+        }
+
+        fn process(&mut self, _pid: i32) -> crate::Result<Option<ProcessInfo>> {
+            Ok(None)
+        }
+
+        fn signal(&mut self, _pid: i32, _signal: crate::platform::Signal) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn alive(&mut self, _pid: i32) -> crate::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn monitor_degrades_instead_of_failing() {
+        let collector = Collector::with_platform(Box::new(NoProcesses));
+        let mut m = Monitor::with_collector(collector, MonitorConfig { analyze_every: 1, ..MonitorConfig::default() });
+        for _ in 0..2 {
+            let t = m.tick().unwrap();
+            assert!(t.dashboard.degraded, "сводка пришла, но с пометкой неполной");
+            assert!(t.dashboard.processes.is_empty());
+            assert!(t.dashboard.system.total > 0, "память прочитана");
+        }
+    }
 
     #[test]
     fn limits_args_by_chars() {

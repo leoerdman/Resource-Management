@@ -23,6 +23,7 @@ toml_edit = "0.25"
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 
 [profile.release]
-lto = "thin"
+lto = true
+codegen-units = 1
 strip = true
 opt-level = 3

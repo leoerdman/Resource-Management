@@ -302,6 +302,9 @@ pub fn overview(d: &Dashboard, guard: Option<&JournalEntry>, now: u64) -> (Overv
     };
 
     let mut t = String::new();
+    if d.degraded {
+        t.push_str("⚠ данные неполные: система под нагрузкой, часть показаний недоступна.\n");
+    }
     t.push_str(&format!(
         "Память: занято {} из {} ({}), давление {}, доступно {} %.\n",
         bytes(m.used),

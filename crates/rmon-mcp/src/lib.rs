@@ -23,8 +23,9 @@ use serde::Serialize;
 use crate::args::{CleanupArgs, DetailsArgs, GuardArgs, KillArgs, ListArgs, Validate};
 use crate::view::{CleanupOut, DetailsOut, GuardOut, KillOut, ListOut, OverviewOut};
 
-/// Сколько ждать первого снимка после запуска сервера.
-const FIRST_SNAPSHOT_WAIT: Duration = Duration::from_secs(5);
+/// Сколько ждать первого снимка после запуска сервера. Под нагрузкой снимок
+/// 800 процессов может идти заметно дольше 5 с — ждём с запасом, но ограниченно.
+const FIRST_SNAPSHOT_WAIT: Duration = Duration::from_secs(15);
 
 /// Ответ инструмента: текст человеку + структура по схеме.
 fn reply<T: Serialize>(text: String, data: &T, is_error: bool) -> Result<CallToolResult, ErrorData> {

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use rmon_core::analyze::{Suspect, app_groups};
 use rmon_core::config::{self, Config};
-use rmon_core::fmt::{bytes, bytes_per_min, duration_human, percent};
+use rmon_core::fmt::{bytes, bytes_per_min, duration_human, episode_duration, percent};
 use rmon_core::guard::{self, GuardMode};
 use rmon_core::kill::{KillRequest, Requester};
 use rmon_core::monitor::{Monitor, MonitorConfig, ProcessRow, Tick};
@@ -97,6 +97,15 @@ enum Cmd {
         #[arg(long, default_value_t = 120)]
         hours: u32,
     },
+    /// Самодостаточный HTML-отчёт за период (графики, эпизоды, ГБ·ч, Jetsam, «что делать»).
+    Report {
+        /// Сколько часов охватить (1…720).
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+        /// Куда записать; по умолчанию — stdout.
+        #[arg(long)]
+        output: Option<std::path::PathBuf>,
+    },
     /// Настройки: где лежат, что действует, какие правила не разобрались.
     Config,
     /// Сторож памяти: в красной зоне сам снимает самый большой прогон.
@@ -158,6 +167,7 @@ fn run(cli: Cli, paint: Paint) -> Result<()> {
         Cmd::Why { pid } => why(json, pid, paint),
         Cmd::Kill { pid, confirm, hard, dry_run, reason } => kill(json, pid, confirm, hard, dry_run, reason),
         Cmd::History { hours } => history(hours, json, paint),
+        Cmd::Report { hours, output } => report(hours, output),
         Cmd::Config => show_config(json),
         Cmd::Guard { action } => guard_cmd(json, action.unwrap_or(GuardCmd::Status), paint),
         Cmd::Mcp => rmon_mcp::serve(),
@@ -409,17 +419,10 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
     for e in r.episodes.iter().rev().take(10) {
         let zone = e.zone.as_deref().map(|z| format!(", зона {z}")).unwrap_or_default();
         let top = e.top_name.as_deref().map(|n| format!(", топ {n} {}", bytes(e.top_mem))).unwrap_or_default();
-        // Одна запись ленты — это всплеск, а не эпизод нулевой длины.
-        let span = e.to.saturating_sub(e.from);
-        let lasted = if span < 120 {
-            "разовый всплеск".to_string()
-        } else {
-            format!("длился {}", duration_human(span))
-        };
         println!(
             "  {} назад, {}: давление {}{}, занято {}, своп {}{}",
             ago(e.peak_ts),
-            lasted,
+            episode_duration(e.from, e.to, e.samples),
             e.pressure.as_str(),
             zone,
             bytes(e.peak_used),
@@ -429,12 +432,11 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
     }
     println!("\n{}", paint.bold("Группы: пик за период"));
     for g in &r.groups {
-        let count = if g.max_count > 0 { g.max_count.to_string() } else { "—".to_string() };
         println!(
             "  {:>9}  в среднем {:>9}  {:>3} проц.  {} (пик {} назад)",
             bytes(g.peak_mem),
             bytes(g.avg_mem),
-            count,
+            g.max_count.map_or_else(|| "—".to_string(), |c| c.to_string()),
             g.name,
             ago(g.peak_ts)
         );
@@ -454,6 +456,25 @@ fn history(hours: u32, json: bool, paint: Paint) -> Result<()> {
             place,
             ago(p.peak_ts)
         );
+    }
+    println!("\n{}", paint.bold("События жизни тяжёлых процессов"));
+    if r.events.is_empty() {
+        println!("  {}", paint.dim("нет — тяжёлые процессы не появлялись и не исчезали"));
+    }
+    for e in r.events.iter().rev().take(30) {
+        println!("  {}  {}", ago(e.ts), e.text);
+    }
+    Ok(())
+}
+
+fn report(hours: u32, output: Option<std::path::PathBuf>) -> Result<()> {
+    let html = rmon_core::report::html_report(hours);
+    match output {
+        Some(path) => {
+            std::fs::write(&path, html).with_context(|| format!("записать {}", path.display()))?;
+            eprintln!("отчёт: {}", path.display());
+        }
+        None => println!("{html}"),
     }
     Ok(())
 }

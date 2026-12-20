@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::analyze::{SuspectKind, short_cmd};
 use crate::config;
-use crate::model::{HostStats, Pressure, ProcessInfo, Snapshot, VmCounters};
+use crate::model::{HostStats, Pressure, ProcessInfo, Snapshot};
 use crate::monitor::Dashboard;
 
 /// Путь ленты состояния.
@@ -34,69 +34,136 @@ const MAX_POINTS: u64 = 1000;
 
 // ───────────────────────── запись ─────────────────────────
 
+/// Версия ленты v3: короткие ключи, чтобы 5 суток помещались скромно. Читатель принимает
+/// и длинные ключи v1/v2 (см. `#[serde(alias)]` на `RawRecord`).
+const RECORD_V: u8 = 3;
+
 #[derive(Serialize)]
 struct GuardOut {
+    #[serde(rename = "mo")]
     mode: crate::guard::GuardMode,
+    #[serde(rename = "zo")]
     zone: Option<crate::guard::Zone>,
+    #[serde(rename = "wh")]
     why: String,
+    #[serde(rename = "rd")]
     red_for_secs: u64,
 }
 
 #[derive(Serialize)]
 struct SuspectOut<'a> {
     pid: i32,
+    #[serde(rename = "ki")]
     kind: &'a SuspectKind,
+    #[serde(rename = "rc")]
     reclaim: u64,
+    #[serde(rename = "rs")]
     reason: &'a str,
 }
 
 #[derive(Serialize)]
 struct GroupOut {
+    #[serde(rename = "nm")]
     name: String,
+    #[serde(rename = "me")]
     mem: u64,
+    #[serde(rename = "cn")]
     count: usize,
 }
 
 #[derive(Serialize)]
 struct TopOut {
     pid: i32,
+    #[serde(rename = "pp")]
     ppid: i32,
+    #[serde(rename = "nm")]
     name: String,
+    #[serde(rename = "gr")]
     group: String,
+    #[serde(rename = "pa", skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
+    #[serde(rename = "st")]
     started_at: u64,
+    #[serde(rename = "me")]
     mem: u64,
+    #[serde(rename = "rs")]
     rss: u64,
+    #[serde(rename = "cu")]
     cpu: f32,
+    #[serde(rename = "th")]
     threads: u32,
+    #[serde(rename = "cw", skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
+    #[serde(rename = "cm")]
     cmd: String,
+    /// Рост памяти между записями ленты, байт (`null` — первое появление).
+    #[serde(rename = "gr", skip_serializing_if = "Option::is_none")]
+    growth: Option<i64>,
+}
+
+/// Счётчики VM короткими ключами — [`VmCounters`] экспортируется в TS и свой вид не меняет.
+#[derive(Serialize)]
+struct VmOut {
+    #[serde(rename = "pi")]
+    pageins: u64,
+    #[serde(rename = "po")]
+    pageouts: u64,
+    #[serde(rename = "si")]
+    swapins: u64,
+    #[serde(rename = "so")]
+    swapouts: u64,
+    #[serde(rename = "co")]
+    compressions: u64,
+    #[serde(rename = "de")]
+    decompressions: u64,
 }
 
 #[derive(Serialize)]
 struct RecordOut<'a> {
     v: u8,
     ts: u64,
+    #[serde(rename = "up")]
     uptime_secs: u64,
+    #[serde(rename = "pr")]
     pressure: Pressure,
+    #[serde(rename = "av")]
     available_pct: u8,
+    #[serde(rename = "us")]
     used: u64,
+    #[serde(rename = "ap")]
     app: u64,
+    #[serde(rename = "wi")]
     wired: u64,
+    #[serde(rename = "cp")]
     compressed: u64,
+    #[serde(rename = "ca")]
     cached_files: u64,
+    #[serde(rename = "fr")]
     free: u64,
+    #[serde(rename = "ot")]
     other: u64,
+    #[serde(rename = "swu")]
     swap_used: u64,
+    #[serde(rename = "swt")]
     swap_total: u64,
-    vm: &'a VmCounters,
+    vm: VmOut,
+    #[serde(rename = "ld")]
     load: [f32; 3],
+    #[serde(rename = "df")]
     disk_free: u64,
+    #[serde(rename = "dt")]
     disk_total: u64,
+    #[serde(rename = "tp")]
     top: Vec<TopOut>,
+    #[serde(rename = "gr")]
     groups: Vec<GroupOut>,
+    #[serde(rename = "su")]
     suspects: Vec<SuspectOut<'a>>,
+    #[serde(rename = "gd")]
     guard: Option<GuardOut>,
+    /// События жизни тяжёлых процессов: «появился …», «исчез …».
+    #[serde(rename = "ev", skip_serializing_if = "Vec::is_empty")]
+    events: Vec<String>,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -107,6 +174,20 @@ fn clip(s: &str, max: usize) -> String {
         out.push('…');
         out
     }
+}
+
+/// До десятых — нагрузка точнее не нужна в ленте.
+fn round1(v: f32) -> f32 {
+    (v * 10.0).round() / 10.0
+}
+
+/// Дополнения записи ленты: рост памяти процессов и события жизни тяжёлых.
+#[derive(Default)]
+pub struct RecordExtras {
+    /// Рост памяти между записями по личности процесса, байт (`None` не пишется).
+    pub growths: HashMap<(i32, u64), i64>,
+    /// «появился …», «исчез …».
+    pub events: Vec<String>,
 }
 
 /// Собрать строку ленты состояния из сводки и снимка.
@@ -120,6 +201,7 @@ pub fn encode_record(
     cwds: &HashMap<(i32, u64), Option<String>>,
     host: HostStats,
     guard: Option<&crate::guard::runner::GuardBrief>,
+    extras: &RecordExtras,
 ) -> String {
     let m = &d.system;
     let by_pid: HashMap<i32, &ProcessInfo> = snap.processes.iter().map(|p| (p.pid, p)).collect();
@@ -129,7 +211,7 @@ pub fn encode_record(
         .map(|p| {
             let parent =
                 if p.ppid > 0 && p.ppid != p.pid { by_pid.get(&p.ppid).map(|q| clip(&q.name, 60)) } else { None };
-            let cwd = cwds.get(&(p.pid, p.started_at)).cloned().flatten().map(|c| clip(&c, 180));
+            let cwd = cwds.get(&(p.pid, p.started_at)).cloned().flatten().map(|c| clip(&c, 120));
             TopOut {
                 pid: p.pid,
                 ppid: p.ppid,
@@ -142,7 +224,8 @@ pub fn encode_record(
                 cpu: (p.cpu_pct * 10.0).round() / 10.0,
                 threads: p.threads,
                 cwd,
-                cmd: clip(&short_cmd(p), 200),
+                cmd: clip(&short_cmd(p), 160),
+                growth: extras.growths.get(&(p.pid, p.started_at)).copied(),
             }
         })
         .collect();
@@ -165,7 +248,7 @@ pub fn encode_record(
         red_for_secs: g.red_for_secs,
     });
     let record = RecordOut {
-        v: 2,
+        v: RECORD_V,
         ts: d.taken_at,
         uptime_secs: host.uptime_secs,
         pressure: m.pressure,
@@ -179,14 +262,22 @@ pub fn encode_record(
         other: m.other,
         swap_used: m.swap_used,
         swap_total: m.swap_total,
-        vm: &m.counters,
-        load: [host.load1, host.load5, host.load15],
+        vm: VmOut {
+            pageins: m.counters.pageins,
+            pageouts: m.counters.pageouts,
+            swapins: m.counters.swapins,
+            swapouts: m.counters.swapouts,
+            compressions: m.counters.compressions,
+            decompressions: m.counters.decompressions,
+        },
+        load: [round1(host.load1), round1(host.load5), round1(host.load15)],
         disk_free: host.disk_free,
         disk_total: host.disk_total,
         top,
         groups,
         suspects,
         guard,
+        events: extras.events.clone(),
     };
     serde_json::to_string(&record).unwrap_or_else(|_| "{}".to_string())
 }
@@ -219,6 +310,19 @@ pub struct HistoryReport {
     pub processes: Vec<HistoryProcess>,
     /// Самые тяжёлые моменты периода.
     pub peaks: Vec<HistoryPeak>,
+    /// События жизни тяжёлых процессов: «появился …», «исчез …».
+    pub events: Vec<HistoryEvent>,
+}
+
+/// Событие жизни тяжёлого процесса в ленте.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HistoryEvent {
+    /// Время, unix-секунды.
+    #[ts(type = "number")]
+    pub ts: u64,
+    /// Одна строка по-русски.
+    pub text: String,
 }
 
 /// Точка графика за период.
@@ -244,9 +348,9 @@ pub struct HistorySample {
     pub available_min: u8,
     /// Худшее давление за бакет.
     pub pressure: Pressure,
-    /// Свободно на диске: минимум (0 — старые записи без диска).
-    #[ts(type = "number")]
-    pub disk_free_min: u64,
+    /// Свободно на диске: минимум за бакет (`null` — старые записи без диска).
+    #[ts(type = "number | null")]
+    pub disk_free_min: Option<u64>,
     /// Самый крупный процесс в бакете.
     pub top_name: Option<String>,
     /// Его группа.
@@ -306,9 +410,9 @@ pub struct HistoryGroup {
     /// Средняя память, когда группа была в топе, байт.
     #[ts(type = "number")]
     pub avg_mem: u64,
-    /// Максимум процессов в группе.
-    #[ts(type = "number")]
-    pub max_count: u32,
+    /// Максимум процессов в группе (`null` — старые записи без счётчика).
+    #[ts(type = "number | null")]
+    pub max_count: Option<u32>,
     /// Сколько записей ленты видели группу.
     #[ts(type = "number")]
     pub samples: u64,
@@ -368,9 +472,9 @@ pub struct HistoryPeak {
     pub compressed: u64,
     /// Доступно, %.
     pub available_pct: u8,
-    /// Свободно на диске, байт.
-    #[ts(type = "number")]
-    pub disk_free: u64,
+    /// Свободно на диске, байт (`null` — старые записи без диска).
+    #[ts(type = "number | null")]
+    pub disk_free: Option<u64>,
     /// Самый крупный процесс.
     pub top_name: Option<String>,
     /// Его группа.
@@ -386,24 +490,26 @@ pub struct HistoryPeak {
 struct RawRecord {
     #[serde(default)]
     ts: u64,
-    #[serde(default)]
+    #[serde(default, rename = "pr", alias = "pressure")]
     pressure: Pressure,
-    #[serde(default = "default_available")]
+    #[serde(default = "default_available", rename = "av", alias = "available_pct")]
     available_pct: u8,
-    #[serde(default)]
+    #[serde(default, rename = "us", alias = "used")]
     used: u64,
-    #[serde(default)]
+    #[serde(default, rename = "swu", alias = "swap_used")]
     swap_used: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cp", alias = "compressed")]
     compressed: u64,
-    #[serde(default)]
-    disk_free: u64,
-    #[serde(default)]
+    #[serde(default, rename = "df", alias = "disk_free")]
+    disk_free: Option<u64>,
+    #[serde(default, rename = "tp", alias = "top")]
     top: Vec<RawTop>,
-    #[serde(default)]
+    #[serde(default, rename = "gr", alias = "groups")]
     groups: Vec<RawGroup>,
-    #[serde(default)]
+    #[serde(default, rename = "gd", alias = "guard")]
     guard: Option<RawGuard>,
+    #[serde(default, rename = "ev")]
+    events: Vec<String>,
 }
 
 fn default_available() -> u8 {
@@ -414,37 +520,37 @@ fn default_available() -> u8 {
 struct RawTop {
     #[serde(default)]
     pid: i32,
-    #[serde(default)]
+    #[serde(default, rename = "nm", alias = "name")]
     name: String,
-    #[serde(default)]
+    #[serde(default, rename = "gr", alias = "group")]
     group: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "pa", alias = "parent")]
     parent: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "st", alias = "started_at")]
     started_at: u64,
-    #[serde(default)]
+    #[serde(default, rename = "me", alias = "mem")]
     mem: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cu", alias = "cpu")]
     cpu: f32,
-    #[serde(default)]
+    #[serde(default, rename = "cw", alias = "cwd")]
     cwd: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "cm", alias = "cmd")]
     cmd: String,
 }
 
 #[derive(Deserialize, Default)]
 struct RawGroup {
-    #[serde(default)]
+    #[serde(default, rename = "nm", alias = "name")]
     name: String,
-    #[serde(default)]
+    #[serde(default, rename = "me", alias = "mem")]
     mem: u64,
-    #[serde(default)]
+    #[serde(default, rename = "cn", alias = "count")]
     count: u32,
 }
 
 #[derive(Deserialize, Default)]
 struct RawGuard {
-    #[serde(default)]
+    #[serde(default, rename = "zo", alias = "zone")]
     zone: Option<String>,
 }
 
@@ -498,6 +604,7 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
         groups: Vec::new(),
         processes: Vec::new(),
         peaks: Vec::new(),
+        events: Vec::new(),
     };
     let Ok(file) = std::fs::File::open(path) else {
         return report;
@@ -527,6 +634,9 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
             continue;
         }
         report.records += 1;
+        for ev in &rec.events {
+            report.events.push(HistoryEvent { ts: rec.ts, text: ev.clone() });
+        }
         let zone = rec.guard.as_ref().and_then(|g| g.zone.as_deref()).filter(|z| *z != "green").map(str::to_string);
         let zone_r = zone_rank(zone.as_deref());
         let top0 = rec.top.first();
@@ -560,8 +670,8 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
         p.compressed_max = p.compressed_max.max(rec.compressed);
         p.available_min = p.available_min.min(rec.available_pct);
         p.pressure = max_pressure(p.pressure, rec.pressure);
-        if rec.disk_free > 0 {
-            p.disk_free_min = p.disk_free_min.min(rec.disk_free);
+        if let Some(df) = rec.disk_free {
+            p.disk_free_min = p.disk_free_min.min(df);
         }
         if rec.used >= p.best_used {
             p.best_used = rec.used;
@@ -579,7 +689,9 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
                 let a = groups.entry(g.name.clone()).or_default();
                 a.samples += 1;
                 a.sum = a.sum.saturating_add(g.mem);
-                a.max_count = a.max_count.max(g.count);
+                if g.count > 0 {
+                    a.max_count = Some(a.max_count.map_or(g.count, |c| c.max(g.count)));
+                }
                 if g.mem >= a.peak_mem {
                     a.peak_mem = g.mem;
                     a.peak_ts = rec.ts;
@@ -596,7 +708,6 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
                 let a = groups.entry(name.to_string()).or_default();
                 a.samples += 1;
                 a.sum = a.sum.saturating_add(mem);
-                // Число процессов в старых записях неизвестно: 0 в отчёте значит «нет данных».
                 if mem >= a.peak_mem {
                     a.peak_mem = mem;
                     a.peak_ts = rec.ts;
@@ -695,7 +806,7 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
             compressed_max: p.compressed_max,
             available_min: if p.available_min == 255 { 0 } else { p.available_min },
             pressure: p.pressure,
-            disk_free_min: if p.disk_free_min == u64::MAX { 0 } else { p.disk_free_min },
+            disk_free_min: if p.disk_free_min == u64::MAX { None } else { Some(p.disk_free_min) },
             top_name: p.top_name,
             top_group: p.top_group,
             top_mem: p.top_mem,
@@ -749,6 +860,101 @@ pub fn report_at(path: &Path, from: u64, to: u64) -> HistoryReport {
     report
 }
 
+/// ГБ·ч одной строки рейтинга: имя и пик памяти для подписи.
+#[derive(Debug, Clone)]
+pub struct GbHourRow {
+    /// Имя группы или процесса.
+    pub name: String,
+    /// pid — для процесса, `None` — для группы.
+    pub pid: Option<i32>,
+    /// Интеграл памяти по времени, ГБ·ч.
+    pub gb_hours: f64,
+    /// Пик памяти за окно, байт.
+    pub peak_mem: u64,
+    /// Строка запуска (укороченная); для групп пусто.
+    pub cmd: String,
+}
+
+/// Шаг ленты, дальше которого разрыв не засчитывается в интеграл (сон/выключение монитора).
+const GBH_MAX_STEP: u64 = 3600;
+
+/// Топ групп и процессов по ГБ·ч за окно — интеграл памяти по времени, для HTML-отчёта.
+///
+/// Записи читаются потоково, память каждой записи относится к интервалу до предыдущей
+/// (разрыв дольше [`GBH_MAX_STEP`] не засчитывается). Группы старых записей (без `groups`)
+/// восстанавливаются по топу процессов — тем же правилом, что в [`report_at`].
+pub fn gb_hours(path: &Path, from: u64, to: u64) -> (Vec<GbHourRow>, Vec<GbHourRow>) {
+    let Ok(file) = std::fs::File::open(path) else { return (Vec::new(), Vec::new()) };
+    let mut groups: HashMap<String, (f64, u64)> = HashMap::new();
+    let mut procs: HashMap<(i32, u64, String), (f64, u64, String)> = HashMap::new();
+    let mut prev_ts: Option<u64> = None;
+    let reader = BufReader::with_capacity(64 * 1024, file);
+    for line in reader.lines() {
+        let Ok(line) = line else { continue };
+        if let Some(ts) = prefix_ts(&line)
+            && (ts < from || ts > to)
+        {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<RawRecord>(&line) else { continue };
+        if rec.ts < from || rec.ts > to || rec.ts == 0 {
+            continue;
+        }
+        let dt = prev_ts.map_or(0, |prev| (rec.ts.saturating_sub(prev)).min(GBH_MAX_STEP)) as f64;
+        prev_ts = Some(rec.ts);
+        if dt == 0.0 {
+            continue;
+        }
+        let add = |acc: &mut (f64, u64), mem: u64| {
+            acc.0 += mem as f64 * dt / 3600.0 / 1_073_741_824.0;
+            acc.1 = acc.1.max(mem);
+        };
+        if !rec.groups.is_empty() {
+            for g in &rec.groups {
+                if g.name.is_empty() {
+                    continue;
+                }
+                let acc = groups.entry(g.name.clone()).or_default();
+                add(acc, g.mem);
+            }
+        } else {
+            let mut by_group: HashMap<&str, u64> = HashMap::new();
+            for t in &rec.top {
+                let g = t.group.as_deref().unwrap_or(&t.name);
+                *by_group.entry(g).or_default() += t.mem;
+            }
+            for (name, mem) in by_group {
+                let acc = groups.entry(name.to_string()).or_default();
+                add(acc, mem);
+            }
+        }
+        for t in &rec.top {
+            let key = (t.pid, t.started_at, t.name.clone());
+            let acc = procs.entry(key).or_default();
+            acc.0 += t.mem as f64 * dt / 3600.0 / 1_073_741_824.0;
+            acc.1 = acc.1.max(t.mem);
+            if !t.cmd.is_empty() {
+                acc.2 = t.cmd.clone();
+            }
+        }
+    }
+    let finish = |map: HashMap<String, (f64, u64)>| -> Vec<GbHourRow> {
+        let mut v: Vec<GbHourRow> = map
+            .into_iter()
+            .map(|(name, (gb, peak))| GbHourRow { name, pid: None, gb_hours: gb, peak_mem: peak, cmd: String::new() })
+            .collect();
+        v.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
+        v
+    };
+    let groups_out = finish(groups);
+    let mut procs_out: Vec<GbHourRow> = procs
+        .into_iter()
+        .map(|((pid, _, name), (gb, peak, cmd))| GbHourRow { name, pid: Some(pid), gb_hours: gb, peak_mem: peak, cmd })
+        .collect();
+    procs_out.sort_by(|a, b| b.gb_hours.total_cmp(&a.gb_hours));
+    (groups_out, procs_out)
+}
+
 /// `ts` из начала новой строки ленты: `{"ts":123,...`.
 fn prefix_ts(line: &str) -> Option<u64> {
     let rest = line.strip_prefix("{\"ts\":")?;
@@ -777,7 +983,7 @@ struct GroupAgg {
     peak_mem: u64,
     peak_ts: u64,
     sum: u64,
-    max_count: u32,
+    max_count: Option<u32>,
     samples: u64,
 }
 
@@ -902,7 +1108,7 @@ mod tests {
         assert_eq!(r.points[1].pressure, Pressure::Warning);
         assert_eq!(r.points[2].pressure, Pressure::Critical);
         assert_eq!(r.points[2].available_min, 5);
-        assert_eq!(r.points[2].disk_free_min, 4000);
+        assert_eq!(r.points[2].disk_free_min, Some(4000));
         assert_eq!(r.points[2].top_name.as_deref(), Some("Google Chrome"));
         assert_eq!(r.points[2].top_group.as_deref(), Some("Google Chrome (headless)"));
         assert_eq!(r.episodes.len(), 1);
@@ -933,6 +1139,70 @@ mod tests {
         assert_eq!(r.peaks[0].pressure, Pressure::Critical);
         assert_eq!(r.peaks[0].zone.as_deref(), Some("red"));
         assert_eq!(r.peaks[0].top_name.as_deref(), Some("Google Chrome"));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn reads_v3_short_keys() {
+        let short = r#"{"v":3,"ts":1000,"pr":"warning","av":40,"us":900,"swu":200,"cp":100,"df":5000,"tp":[{"pid":2,"pp":1,"nm":"node","gr":"node","st":90,"me":700,"cu":40,"th":8,"cm":"node tests"}],"gr":[{"nm":"node","me":700,"cn":4}],"gd":{"zo":"yellow"}}"#.to_string();
+        let rec: RawRecord = serde_json::from_str(&short).unwrap();
+        assert_eq!(rec.ts, 1000);
+        assert_eq!(rec.pressure, Pressure::Warning);
+        assert_eq!(rec.available_pct, 40);
+        assert_eq!(rec.used, 900);
+        assert_eq!(rec.swap_used, 200);
+        assert_eq!(rec.compressed, 100);
+        assert_eq!(rec.disk_free, Some(5000));
+        assert_eq!(rec.top[0].name, "node");
+        assert_eq!(rec.top[0].started_at, 90);
+        assert_eq!(rec.top[0].mem, 700);
+        assert_eq!(rec.groups[0].count, 4);
+        assert_eq!(rec.guard.as_ref().unwrap().zone.as_deref(), Some("yellow"));
+
+        // Сводка по v3-записи читается тем же кодом, что и по старым.
+        let path = temp_log("v3", &[short]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.records, 1);
+        assert_eq!(r.points[0].pressure, Pressure::Warning);
+        assert_eq!(r.groups[0].name, "node");
+        assert_eq!(r.groups[0].max_count, Some(4));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn old_records_have_no_fake_count_or_disk() {
+        // v1: нет groups (счётчика процессов) и нет поля диска.
+        let old = r#"{"ts":1000,"pressure":"normal","available_pct":60,"used":300,"top":[{"pid":1,"name":"node","mem":50},{"pid":2,"name":"node","mem":40}]}"#.to_string();
+        let path = temp_log("old-null", &[old]);
+        let r = report_at(&path, 900, 1300);
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v["groups"][0]["max_count"].is_null(), "старая запись без groups: число процессов неизвестно");
+        assert!(v["points"][0]["disk_free_min"].is_null(), "старая запись без диска: поле отсутствует");
+        assert!(v["peaks"][0]["disk_free"].is_null(), "пик без диска: поле отсутствует");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn fresh_record_reports_real_count_and_disk() {
+        let fresh = r#"{"ts":1100,"pressure":"normal","available_pct":50,"used":500,"disk_free":7000,"groups":[{"name":"node","mem":700,"count":4}],"top":[{"pid":1,"started_at":10,"name":"node","group":"node","mem":700}]}"#.to_string();
+        let path = temp_log("fresh-fields", &[fresh]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.groups[0].max_count, Some(4));
+        assert_eq!(r.points[0].disk_free_min, Some(7000));
+        assert_eq!(r.peaks[0].disk_free, Some(7000));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn single_record_episode_is_a_spike() {
+        let hot = r#"{"ts":1000,"pressure":"critical","available_pct":5,"used":900,"swap_used":100}"#.to_string();
+        let path = temp_log("spike", &[hot]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.episodes.len(), 1);
+        let e = &r.episodes[0];
+        assert_eq!(e.samples, 1);
+        assert_eq!(e.from, e.to, "разовая запись — нулевой интервал");
+        assert_eq!(crate::fmt::episode_duration(e.from, e.to, e.samples), "разовый всплеск");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
