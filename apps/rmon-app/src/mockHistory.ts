@@ -1,5 +1,5 @@
 import { mulberry32 } from "./random.ts";
-import type { HistoryEpisode, HistoryGroup, HistoryPeak, HistoryProcess, HistoryReport, HistorySample, Pressure } from "./types";
+import type { HistoryEpisode, HistoryEvent, HistoryGroup, HistoryPeak, HistoryProcess, HistoryReport, HistorySample, Pressure } from "./types";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -34,6 +34,8 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
 
   const span = hrs * 3600;
   const from = end - span;
+  // Диск в ленту стали писать позже: записи до этой отметки — «старые», без диска и счётчиков.
+  const diskFrom = from + span * 0.2;
   const pointCount = Math.max(144, Math.min(288, Math.round(hrs * 2)));
   const step = span / (pointCount - 1);
   const hrnd = mulberry32((0x9f3a7c15 ^ Math.imul(hrs, 0x45d9f3b)) >>> 0);
@@ -87,7 +89,7 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
       compressed_max: compressed,
       available_min: Math.round(clamp(62 - level * 64 + rb(-2, 2), 2, 62)),
       pressure,
-      disk_free_min: Math.round((104 + Math.sin(t / 43200 + hrs) * 18 + rb(-2, 2)) * GB),
+      disk_free_min: t < diskFrom ? null : Math.round((104 + Math.sin(t / 43200 + hrs) * 18 + rb(-2, 2)) * GB),
       top_name: seed?.name ?? null,
       top_group: seed?.group ?? null,
       top_mem: seed ? Math.round(seed.mem * clamp(0.72 + level * 0.42, 0.75, 1.25)) : 0,
@@ -121,15 +123,18 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
       samples: Math.max(1, Math.round((visibleTo - visibleFrom) / 2)),
     };
   });
+  // Первый эпизод — разовый всплеск: одна запись ленты (бывает при коротком прогоне).
+  if (episodes.length) episodes[0] = { ...episodes[0], from: episodes[0].to, samples: 1 };
 
   const groups: HistoryGroup[] = machine.groups.map((g) => {
     const peakMem = Math.round(g.mem * rb(0.86, 1.22));
+    const peakTs = Math.round(from + span * rb(0.08, 0.98));
     return {
       name: g.name,
       peak_mem: peakMem,
-      peak_ts: Math.round(from + span * rb(0.08, 0.98)),
+      peak_ts: peakTs,
       avg_mem: Math.round(peakMem * rb(0.58, 0.78)),
-      max_count: Math.max(1, Math.round(g.count * rb(0.78, 1.12))),
+      max_count: peakTs < diskFrom ? null : Math.max(1, Math.round(g.count * rb(0.78, 1.12))),
       samples: Math.max(1, Math.round(records * rb(0.42, 0.96))),
     };
   }).sort((a, b) => b.peak_mem - a.peak_mem);
@@ -187,6 +192,14 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
       };
     });
 
+  const events: HistoryEvent[] = machine.processes
+    .slice(0, Math.min(14, machine.processes.length))
+    .map((p) => ({
+      ts: Math.round(from + span * rb(0.02, 0.98)),
+      text: `появился «${p.name}» (pid ${p.pid})`,
+    }))
+    .sort((a, b) => a.ts - b.ts);
+
   const report: HistoryReport = {
     from,
     to: end,
@@ -197,6 +210,7 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
     groups,
     processes,
     peaks,
+    events,
   };
   return report;
 }

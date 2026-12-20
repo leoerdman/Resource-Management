@@ -43,6 +43,7 @@ export const HistoryTab = memo(function HistoryTab() {
   const groups = useMemo(() => (report ? [...report.groups].sort((a, b) => b.peak_mem - a.peak_mem) : []), [report]);
   const processes = useMemo(() => (report ? [...report.processes].sort((a, b) => b.peak_mem - a.peak_mem) : []), [report]);
   const peaks = useMemo(() => (report ? [...report.peaks].sort((a, b) => b.ts - a.ts) : []), [report]);
+  const events = useMemo(() => (report ? [...report.events].sort((a, b) => b.ts - a.ts) : []), [report]);
 
   return (
     <div className="pane-scroll history-tab">
@@ -99,7 +100,7 @@ export const HistoryTab = memo(function HistoryTab() {
                         <td className="nowrap">
                           {fmtDateTime(e.from)} — {fmtDateTime(e.to)}
                         </td>
-                        <td>{fmtSecs(Math.max(0, e.to - e.from))}</td>
+                        <td>{e.samples <= 1 ? "разовый всплеск" : fmtSecs(Math.max(0, e.to - e.from))}</td>
                         <td>
                           <span className={`p-${e.pressure}`}>{PRESSURE_LABEL[e.pressure]}</span>
                         </td>
@@ -142,7 +143,9 @@ export const HistoryTab = memo(function HistoryTab() {
                       <td className="strong">{g.name}</td>
                       <td className="num">{fmtBytes(g.peak_mem)}</td>
                       <td className="num">{fmtBytes(g.avg_mem)}</td>
-                      <td className="num">{g.max_count}</td>
+                      <td className="num" title={g.max_count == null ? "нет данных в старых записях" : undefined}>
+                        {g.max_count == null ? "—" : g.max_count}
+                      </td>
                       <td>{fmtDateTime(g.peak_ts)}</td>
                     </tr>
                   ))}
@@ -188,6 +191,34 @@ export const HistoryTab = memo(function HistoryTab() {
           </section>
 
           <section className="history-section">
+            <h2>События процессов</h2>
+            {events.length ? (
+              <div className="history-table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Время</th>
+                      <th>Событие</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {events.map((e) => (
+                      <tr key={`${e.ts}-${e.text}`}>
+                        <td className="nowrap">{fmtDateTime(e.ts)}</td>
+                        <td className="ellipsis" title={e.text}>
+                          {e.text}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="history-none">Событий процессов за период нет.</div>
+            )}
+          </section>
+
+          <section className="history-section">
             <h2>Пики периода</h2>
             {peaks.length ? (
               <div className="history-table-wrap">
@@ -201,6 +232,7 @@ export const HistoryTab = memo(function HistoryTab() {
                       <th className="num">Своп</th>
                       <th className="num">Сжато</th>
                       <th className="num">Доступно</th>
+                      <th className="num">Диск</th>
                       <th>Топ-процесс</th>
                     </tr>
                   </thead>
@@ -218,6 +250,9 @@ export const HistoryTab = memo(function HistoryTab() {
                         <td className="num">{fmtBytes(p.swap_used)}</td>
                         <td className="num">{fmtBytes(p.compressed)}</td>
                         <td className="num">{fmtPct(p.available_pct)} %</td>
+                        <td className="num" title={p.disk_free == null ? "нет данных в старых записях" : undefined}>
+                          {p.disk_free == null ? "—" : fmtBytes(p.disk_free)}
+                        </td>
                         <td className="ellipsis" title={p.top_cmd}>
                           {p.top_name ?? "—"}
                           {p.top_group ? <span className="dim"> · {p.top_group}</span> : null}

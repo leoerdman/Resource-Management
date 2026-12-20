@@ -30,16 +30,16 @@ const KEY_FN: Record<SortKey, (r: ProcessRow) => number | string | null> = {
 };
 
 const COLUMNS: { key: SortKey | null; label: string; num?: boolean; title?: string; cls?: string }[] = [
-  { key: "pid", label: "PID", num: true },
-  { key: "name", label: "Имя" },
+  { key: "pid", label: "PID", num: true, title: "Идентификатор процесса" },
+  { key: "name", label: "Имя", title: "Имя процесса" },
   { key: "mem", label: "Память", num: true, title: "phys_footprint (как в Activity Monitor); если недоступен — RSS" },
-  { key: "rss", label: "RSS", num: true, cls: "c-opt" },
-  { key: "growth", label: "Рост МБ/мин", num: true },
-  { key: "cpu", label: "CPU %", num: true },
-  { key: "threads", label: "Потоки", num: true, cls: "c-opt" },
-  { key: "age", label: "Возраст", num: true },
-  { key: "state", label: "Состояние" },
-  { key: "policy", label: "Политика" },
+  { key: "rss", label: "RSS", num: true, title: "Резидентная память", cls: "c-opt" },
+  { key: "growth", label: "Рост/мин", num: true, title: "Рост памяти, МБ/мин" },
+  { key: "cpu", label: "CPU %", num: true, title: "Загрузка CPU, проценты" },
+  { key: "threads", label: "Потоки", num: true, title: "Число потоков", cls: "c-opt" },
+  { key: "age", label: "Возраст", num: true, title: "Время с запуска" },
+  { key: "state", label: "Состояние", title: "Состояние процесса" },
+  { key: "policy", label: "Политика", title: "Политика снятия" },
   { key: null, label: "" },
 ];
 

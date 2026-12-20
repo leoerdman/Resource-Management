@@ -6,13 +6,13 @@
   --border: rgba(0, 0, 0, 0.1);
   --text: #1d1d1f;
   --dim: #6e6e73;
-  --accent: #0a84ff;
+  --accent: #007aff;
   --hover: rgba(0, 0, 0, 0.04);
-  --green: #28a745;
-  --yellow: #c99400;
-  --red: #e0352b;
-  --orange: #e8730c;
-  --purple: #8e5cd9;
+  --green: #1e7e34;
+  --yellow: #8a6500;
+  --red: #c1271d;
+  --orange: #a34e00;
+  --purple: #6a3fb5;
   --c-app: #0a84ff;
   --c-wired: #e8730c;
   --c-compressed: #8e5cd9;
@@ -23,13 +23,13 @@
   --c-swap: #d0418c;
   --band-warning: rgba(240, 180, 0, 0.18);
   --band-critical: rgba(224, 53, 43, 0.2);
-  --accent-soft: rgba(10, 132, 255, 0.15);
-  --orange-soft: rgba(232, 115, 12, 0.14);
-  --orange-soft2: rgba(232, 115, 12, 0.45);
-  --red-soft: rgba(224, 53, 43, 0.14);
-  --yellow-soft: rgba(201, 148, 0, 0.16);
-  --purple-soft: rgba(142, 92, 217, 0.15);
-  --green-soft: rgba(40, 167, 69, 0.2);
+  --accent-soft: rgba(0, 122, 255, 0.15);
+  --orange-soft: rgba(163, 78, 0, 0.14);
+  --orange-soft2: rgba(163, 78, 0, 0.45);
+  --red-soft: rgba(193, 39, 29, 0.14);
+  --yellow-soft: rgba(138, 101, 0, 0.16);
+  --purple-soft: rgba(106, 63, 181, 0.15);
+  --green-soft: rgba(30, 126, 52, 0.2);
   --dim-soft: rgba(110, 110, 115, 0.35);
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
 }
@@ -176,14 +176,28 @@ button {
 }
 
 .header {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(360px, 1fr) minmax(320px, 1.15fr);
-  gap: 18px;
+  grid-template-columns: minmax(460px, 1.6fr) minmax(240px, 0.7fr);
+  gap: 14px;
   padding: 12px 14px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-@media (max-width: 820px) {
+/* Пометка неполной сводки — поверх, не сдвигает раскладку. */
+.degraded {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 2;
+  padding: 1px 8px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+@media (max-width: 1050px) {
   .header {
     grid-template-columns: 1fr;
   }
@@ -198,10 +212,30 @@ button {
 
 .stats {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
-  gap: 4px 16px;
-  font-size: 13.5px;
+  gap: 4px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* Подпись приглушённая, значение жирное — один стиль для всех показателей шапки. */
+.stats > span:not(.pressure) {
+  color: var(--dim);
+  font-weight: 400;
+}
+.stats > span b {
+  color: var(--text);
+  font-weight: 600;
+}
+.stats > span.stat-warn b {
+  color: var(--yellow);
+}
+.stats > span.trend-up b {
+  color: var(--orange);
+}
+.stats > span.trend-down b {
+  color: var(--green);
 }
 
 .pressure {
@@ -300,7 +334,7 @@ button {
 }
 .chart-box {
   position: relative;
-  height: 108px;
+  height: 120px;
   border: 1px solid var(--border);
   border-radius: 0;
   overflow: hidden;
@@ -389,8 +423,16 @@ button {
   top: 3px;
   left: 4px;
 }
+.axis-q1 {
+  top: calc(25% - 5px);
+  left: 4px;
+}
 .axis-mid {
   top: calc(50% - 5px);
+  left: 4px;
+}
+.axis-q3 {
+  top: calc(75% - 5px);
   left: 4px;
 }
 .axis-left {
@@ -507,6 +549,21 @@ button {
   padding: 40px 14px;
   text-align: center;
   color: var(--dim);
+}
+
+/* ---------- tables (shared) ---------- */
+
+/* Вертикальные разделители во всех таблицах — одно правило (SSOT), не копия по селекторам. */
+.prow > div + div,
+.srow > * + *,
+.gproc > * + *,
+.group-head > * + *,
+.jline > * + *,
+.gev > * + *,
+.gev > .btn-link,
+.history-table th + th,
+.history-table td + td {
+  border-left: 1px solid var(--border);
 }
 
 /* ---------- suspects ---------- */
@@ -734,21 +791,24 @@ button {
 }
 .gproc {
   display: grid;
-  grid-template-columns: 56px minmax(120px, 1fr) 70px 60px 60px 80px 130px 56px;
+  grid-template-columns: 56px minmax(120px, 1fr) 70px 60px 60px 80px 130px 60px;
   gap: 0;
   align-items: center;
   height: 26px;
   font-size: 12px;
+  white-space: nowrap;
 }
 .gproc > * {
   min-width: 0;
   padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gproc > *:first-child {
   padding-left: 0;
 }
-.gproc > * + * {
-  border-left: 1px solid var(--border);
+.gproc > .act {
+  overflow: visible;
 }
 .gproc .name,
 .prow .name {
@@ -789,12 +849,12 @@ button {
 }
 .prow {
   display: grid;
-  grid-template-columns: 54px minmax(150px, 1fr) 72px 66px 84px 52px 52px 80px 74px 124px 58px;
+  grid-template-columns: 54px minmax(150px, 1fr) 72px 66px 74px 60px 68px 80px 80px 124px 58px;
   gap: 8px;
   align-items: center;
   height: 24px;
   padding: 0 12px;
-  min-width: 920px;
+  min-width: 970px;
   white-space: nowrap;
 }
 .prow > div {
@@ -807,9 +867,6 @@ button {
 }
 .prow > div:last-child {
   padding-right: 0;
-}
-.prow > div + div {
-  border-left: 1px solid var(--border);
 }
 .pbody .prow:nth-child(even) {
   background: var(--hover);
@@ -840,16 +897,16 @@ button {
 }
 .pbody {
   position: relative;
-  min-width: 920px;
+  min-width: 970px;
 }
 /* Narrow windows: drop RSS and threads so the table fits without horizontal scroll. */
 @media (max-width: 940px) {
   .prow {
-    grid-template-columns: 54px minmax(130px, 1fr) 72px 84px 52px 80px 74px 124px 58px;
-    min-width: 760px;
+    grid-template-columns: 54px minmax(130px, 1fr) 72px 74px 60px 80px 80px 124px 58px;
+    min-width: 800px;
   }
   .pbody {
-    min-width: 760px;
+    min-width: 800px;
   }
   .c-opt {
     display: none;
@@ -886,11 +943,20 @@ button {
 }
 .jline {
   display: flex;
-  gap: 10px;
+  gap: 0;
   align-items: center;
   white-space: nowrap;
   overflow: hidden;
   height: 22px;
+}
+.jline > * {
+  padding: 0 10px;
+}
+.jline > *:first-child {
+  padding-left: 0;
+}
+.jline > *:last-child {
+  padding-right: 0;
 }
 .jtime {
   flex: none;
@@ -1033,9 +1099,11 @@ button {
   z-index: 1;
 }
 .history-table td {
+  height: 27px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border);
-  vertical-align: top;
+  vertical-align: middle;
+  line-height: 17px;
   white-space: nowrap;
 }
 .history-table tbody tr:last-child td {
@@ -1047,10 +1115,6 @@ button {
 .history-table th.num,
 .history-table td.num {
   text-align: right;
-}
-.history-table th + th,
-.history-table td + td {
-  border-left: 1px solid var(--border);
 }
 .history-table .nowrap {
   white-space: nowrap;
@@ -1069,9 +1133,11 @@ button {
 }
 .hzone {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 0 7px;
   border-radius: 9px;
   font-size: 11px;
+  line-height: 17px;
+  vertical-align: middle;
   font-weight: 600;
 }
 .hzone-red {
@@ -1201,11 +1267,11 @@ button {
 
 .slist {
   padding: 0 0 14px;
-  min-width: 840px;
+  min-width: 850px;
 }
 .srow {
   display: grid;
-  grid-template-columns: 66px minmax(110px, 170px) 128px minmax(200px, 1fr) 78px 112px 92px;
+  grid-template-columns: 66px minmax(110px, 170px) 128px minmax(200px, 1fr) 88px 112px 92px;
   gap: 0;
   align-items: center;
   height: 30px;
@@ -1225,9 +1291,6 @@ button {
 }
 .srow > *:last-child {
   padding-right: 0;
-}
-.srow > * + * {
-  border-left: 1px solid var(--border);
 }
 .srow:hover {
   background: var(--hover);
@@ -1835,30 +1898,42 @@ code {
 }
 .gev {
   display: flex;
-  gap: 12px;
+  gap: 0;
   align-items: center;
-  padding: 5px 4px;
+  padding: 5px 0;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
   overflow: hidden;
 }
 .gev > * {
   min-width: 0;
+  padding: 0 10px;
+}
+.gev > *:first-child {
+  padding-left: 0;
+}
+.gev > *:last-child {
+  padding-right: 0;
+}
+.gtime {
+  flex: none;
+  width: 100px;
+  font-size: 12px;
+  padding-top: 1px;
 }
 .gbody {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
 }
-.ev-novictim .gbody {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow: hidden;
+.gbody code {
+  word-break: break-all;
 }
-.ev-novictim .gbody > div {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.ev-novictim {
+  flex-wrap: wrap;
 }
 .ev-novictim .btn-link {
   flex: none;
@@ -1866,27 +1941,7 @@ code {
 }
 .ev-novictim.open {
   white-space: normal;
-  height: auto;
-}
-.ev-novictim.open .gbody {
-  flex-wrap: wrap;
-}
-.gtime {
-  flex: none;
-  width: 92px;
-  font-size: 12px;
-  padding-top: 1px;
-}
-.gbody {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  -webkit-user-select: text;
-  user-select: text;
-}
-.gbody code {
-  word-break: break-all;
+  overflow: visible;
 }
 .ev-kill {
   background: var(--red-soft);
@@ -1904,16 +1959,17 @@ code {
 .gev.quiet {
   color: var(--dim);
   font-size: 12px;
-  padding: 4px 4px;
-}
-.gev.quiet .gbody {
-  display: block;
+  padding: 4px 0;
 }
 .rejected {
-  margin: 4px 0 0;
+  flex: 1 0 100%;
+  margin: 4px 0 0 120px;
   padding: 0;
   list-style: none;
   font-size: 12px;
+  white-space: normal;
+  /* Полная строка, а не ячейка таблицы — разделитель слева не нужен. */
+  border-left: 0;
 }
 .btn-link {
   align-self: flex-start;

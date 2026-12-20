@@ -5,6 +5,7 @@ export type { AppGroup } from "./bindings/AppGroup";
 export type { Dashboard } from "./bindings/Dashboard";
 export type { HistoryPoint } from "./bindings/HistoryPoint";
 export type { HistoryEpisode } from "./bindings/HistoryEpisode";
+export type { HistoryEvent } from "./bindings/HistoryEvent";
 export type { HistoryGroup } from "./bindings/HistoryGroup";
 export type { HistoryPeak } from "./bindings/HistoryPeak";
 export type { HistoryProcess } from "./bindings/HistoryProcess";
@@ -47,6 +48,7 @@ export type { GuardOrphanWatch } from "./bindings/GuardOrphanWatch";
 export type { GuardRed } from "./bindings/GuardRed";
 export type { GuardSettings } from "./bindings/GuardSettings";
 export type { GuardStatus } from "./bindings/GuardStatus";
+export type { HostStats } from "./bindings/HostStats";
 export type { Settings } from "./bindings/Settings";
 
 // ---- UI-only types ----

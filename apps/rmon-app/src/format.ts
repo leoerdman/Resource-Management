@@ -45,6 +45,18 @@ export function fmtPct(v: number): string {
   return v >= 100 ? String(Math.round(v)) : num1(v);
 }
 
+/** Средняя нагрузка (load average) с одной десятичной: "12,3". */
+export function fmtLoad(v: number): string {
+  if (!Number.isFinite(v)) return "—";
+  return num1(v);
+}
+
+/** Гигабайты одной десятичной без единицы: "127", "127,5". */
+export function fmtGb(v: number): string {
+  const gb = v / (1024 * 1024 * 1024);
+  return gb >= 100 ? String(Math.round(gb)) : num1(gb);
+}
+
 /** Age from unix seconds: "45 с", "12 мин", "3 ч 5 мин", "4 д 2 ч". */
 export function fmtAge(startedAt: number, now: number): string {
   const s = Math.max(0, Math.floor(now - startedAt));
@@ -80,7 +92,7 @@ export function fmtHm(ts: number): string {
 
 export function fmtDateTime(ts: number): string {
   const d = new Date(ts * 1000);
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${fmtClock(ts)}`;
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${fmtHm(ts)}`;
 }
 
 export const PRESSURE_LABEL: Record<Pressure, string> = labels.pressure;

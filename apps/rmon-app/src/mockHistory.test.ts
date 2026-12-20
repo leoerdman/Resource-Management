@@ -39,9 +39,27 @@ test("mock history synthesis is bounded, plausible and deterministic", () => {
       assert.ok(Number.isFinite(p.swap_max) && p.swap_max >= 0);
       assert.ok(Number.isFinite(p.compressed_max) && p.compressed_max >= 0);
       assert.ok(p.available_min >= 0 && p.available_min <= 100);
+      assert.ok(p.disk_free_min === null || (Number.isFinite(p.disk_free_min) && p.disk_free_min > 0));
+    }
+    // Старые записи (начало периода) — без диска, свежие — с диском.
+    assert.ok(report.points.some((p) => p.disk_free_min === null), `null disk_free_min ${hours}`);
+    assert.ok(report.points.some((p) => p.disk_free_min != null), `disk_free_min ${hours}`);
+    for (const g of report.groups) {
+      assert.ok(g.max_count === null || (Number.isInteger(g.max_count) && g.max_count >= 1));
+    }
+    for (const p of report.peaks) {
+      assert.ok(p.disk_free === null || (Number.isFinite(p.disk_free) && p.disk_free > 0));
     }
     for (const e of report.episodes) {
       assert.ok(e.from >= report.from && e.to <= report.to && e.from <= e.to);
+      assert.ok(Number.isInteger(e.samples) && e.samples >= 1);
+    }
+    // Первый эпизод — разовый всплеск (одна запись).
+    assert.equal(report.episodes[0].samples, 1, `single-record episode ${hours}`);
+    assert.ok(report.events.length >= 1 && report.events.length <= 14, `events ${hours}`);
+    for (const ev of report.events) {
+      assert.ok(ev.ts >= report.from && ev.ts <= report.to);
+      assert.ok(typeof ev.text === "string" && ev.text.length > 0);
     }
     assert.deepEqual(synthesizeHistoryReport(hours, machine, NOW_MS), report);
   }
