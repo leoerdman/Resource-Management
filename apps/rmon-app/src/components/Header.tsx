@@ -6,6 +6,7 @@ import { HistoryChart } from "./HistoryChart";
 interface Props {
   system: SystemMemory;
   host: HostStats;
+  degraded: boolean;
   history: HistoryPoint[];
   takenAt: number;
 }
@@ -25,7 +26,7 @@ function memTrend(history: HistoryPoint[]): number | null {
   return ((last.used - prev.used) / dt) * 60;
 }
 
-export const Header = memo(function Header({ system: s, host, history, takenAt }: Props) {
+export const Header = memo(function Header({ system: s, host, degraded, history, takenAt }: Props) {
   const trend = useMemo(() => memTrend(history), [history]);
   const diskFreePct = host.disk_total > 0 ? (host.disk_free / host.disk_total) * 100 : 100;
   const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 0 : 0;
@@ -36,6 +37,11 @@ export const Header = memo(function Header({ system: s, host, history, takenAt }
     (cores ? ` · ${cores} ${plural(cores, "ядро", "ядра", "ядер")}` : "");
   return (
     <header className="header">
+      {degraded && (
+        <span className="degraded" title="система перегружена: сводка частичная">
+          данные неполные
+        </span>
+      )}
       <div className="summary">
         <div className="stats">
           <span className={`pressure p-${s.pressure}`} title={`Давление памяти: ${PRESSURE_LABEL[s.pressure]}, доступно ${s.available_pct} %`}>

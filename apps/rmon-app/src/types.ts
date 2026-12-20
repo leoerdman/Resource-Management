@@ -5,6 +5,7 @@ export type { AppGroup } from "./bindings/AppGroup";
 export type { Dashboard } from "./bindings/Dashboard";
 export type { HistoryPoint } from "./bindings/HistoryPoint";
 export type { HistoryEpisode } from "./bindings/HistoryEpisode";
+export type { HistoryEvent } from "./bindings/HistoryEvent";
 export type { HistoryGroup } from "./bindings/HistoryGroup";
 export type { HistoryPeak } from "./bindings/HistoryPeak";
 export type { HistoryProcess } from "./bindings/HistoryProcess";

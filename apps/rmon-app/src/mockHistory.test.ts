@@ -56,6 +56,11 @@ test("mock history synthesis is bounded, plausible and deterministic", () => {
     }
     // Первый эпизод — разовый всплеск (одна запись).
     assert.equal(report.episodes[0].samples, 1, `single-record episode ${hours}`);
+    assert.ok(report.events.length >= 1 && report.events.length <= 14, `events ${hours}`);
+    for (const ev of report.events) {
+      assert.ok(ev.ts >= report.from && ev.ts <= report.to);
+      assert.ok(typeof ev.text === "string" && ev.text.length > 0);
+    }
     assert.deepEqual(synthesizeHistoryReport(hours, machine, NOW_MS), report);
   }
 });

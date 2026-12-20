@@ -43,6 +43,7 @@ export const HistoryTab = memo(function HistoryTab() {
   const groups = useMemo(() => (report ? [...report.groups].sort((a, b) => b.peak_mem - a.peak_mem) : []), [report]);
   const processes = useMemo(() => (report ? [...report.processes].sort((a, b) => b.peak_mem - a.peak_mem) : []), [report]);
   const peaks = useMemo(() => (report ? [...report.peaks].sort((a, b) => b.ts - a.ts) : []), [report]);
+  const events = useMemo(() => (report ? [...report.events].sort((a, b) => b.ts - a.ts) : []), [report]);
 
   return (
     <div className="pane-scroll history-tab">
@@ -187,6 +188,34 @@ export const HistoryTab = memo(function HistoryTab() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className="history-section">
+            <h2>События процессов</h2>
+            {events.length ? (
+              <div className="history-table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Время</th>
+                      <th>Событие</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {events.map((e) => (
+                      <tr key={`${e.ts}-${e.text}`}>
+                        <td className="nowrap">{fmtDateTime(e.ts)}</td>
+                        <td className="ellipsis" title={e.text}>
+                          {e.text}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="history-none">Событий процессов за период нет.</div>
+            )}
           </section>
 
           <section className="history-section">

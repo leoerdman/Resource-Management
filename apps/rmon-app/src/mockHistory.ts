@@ -1,5 +1,5 @@
 import { mulberry32 } from "./random.ts";
-import type { HistoryEpisode, HistoryGroup, HistoryPeak, HistoryProcess, HistoryReport, HistorySample, Pressure } from "./types";
+import type { HistoryEpisode, HistoryEvent, HistoryGroup, HistoryPeak, HistoryProcess, HistoryReport, HistorySample, Pressure } from "./types";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -192,6 +192,14 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
       };
     });
 
+  const events: HistoryEvent[] = machine.processes
+    .slice(0, Math.min(14, machine.processes.length))
+    .map((p) => ({
+      ts: Math.round(from + span * rb(0.02, 0.98)),
+      text: `появился «${p.name}» (pid ${p.pid})`,
+    }))
+    .sort((a, b) => a.ts - b.ts);
+
   const report: HistoryReport = {
     from,
     to: end,
@@ -202,6 +210,7 @@ export function synthesizeHistoryReport(hours: number, machine: MockHistoryMachi
     groups,
     processes,
     peaks,
+    events,
   };
   return report;
 }

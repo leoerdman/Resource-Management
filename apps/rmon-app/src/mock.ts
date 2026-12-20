@@ -411,6 +411,7 @@ function makeDashboard(now: number): Dashboard {
     taken_at: now,
     system: { ...s, counters: { ...counters } },
     host: hostAt(now),
+    degraded: false,
     history: history.slice(),
     groups: groupsOf(processes),
     processes,
