@@ -154,11 +154,7 @@ fn chart(r: &HistoryReport) -> String {
     let y = |v: u64| -> f64 { h - v as f64 / max as f64 * h };
 
     let polyline = |f: fn(&crate::timeline::HistorySample) -> u64| -> String {
-        sampled
-            .iter()
-            .map(|p| format!("{:.1},{:.1}", x(p.t), y(f(p))))
-            .collect::<Vec<_>>()
-            .join(" ")
+        sampled.iter().map(|p| format!("{:.1},{:.1}", x(p.t), y(f(p)))).collect::<Vec<_>>().join(" ")
     };
     let area = |f: fn(&crate::timeline::HistorySample) -> u64| -> String {
         let pts = sampled.iter().map(|p| format!("{:.1},{:.1}", x(p.t), y(f(p)))).collect::<Vec<_>>().join(" ");
@@ -171,7 +167,11 @@ fn chart(r: &HistoryReport) -> String {
         if p.pressure != prev_p {
             if prev_p != Pressure::Normal {
                 let color = if prev_p == Pressure::Critical { "band-critical" } else { "band-warning" };
-                bands.push_str(&format!("<rect x=\"{:.1}\" y=\"0\" width=\"{:.1}\" height=\"{h:.0}\" class=\"{color}\"/>", band_start, x(p.t) - band_start));
+                bands.push_str(&format!(
+                    "<rect x=\"{:.1}\" y=\"0\" width=\"{:.1}\" height=\"{h:.0}\" class=\"{color}\"/>",
+                    band_start,
+                    x(p.t) - band_start
+                ));
             }
             band_start = x(p.t);
             prev_p = p.pressure;
@@ -179,7 +179,11 @@ fn chart(r: &HistoryReport) -> String {
     }
     if prev_p != Pressure::Normal {
         let color = if prev_p == Pressure::Critical { "band-critical" } else { "band-warning" };
-        bands.push_str(&format!("<rect x=\"{:.1}\" y=\"0\" width=\"{:.1}\" height=\"{h:.0}\" class=\"{color}\"/>", band_start, w - band_start));
+        bands.push_str(&format!(
+            "<rect x=\"{:.1}\" y=\"0\" width=\"{:.1}\" height=\"{h:.0}\" class=\"{color}\"/>",
+            band_start,
+            w - band_start
+        ));
     }
     let used = polyline(|p| p.used_max);
     let swap = polyline(|p| p.swap_max);
@@ -214,7 +218,8 @@ fn episodes(r: &HistoryReport) -> String {
             Some("yellow") => "<span class=\"pill pill-yellow\">жёлтая</span>",
             _ => "<span class=\"dim\">нет</span>",
         };
-        let top = e.top_name.as_deref().map(|n| format!("{n} · {}", fmt::bytes(e.top_mem))).unwrap_or_else(|| "—".into());
+        let top =
+            e.top_name.as_deref().map(|n| format!("{n} · {}", fmt::bytes(e.top_mem))).unwrap_or_else(|| "—".into());
         rows.push_str(&format!(
             "<tr class=\"{}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{} %</td><td>{}</td></tr>",
             if e.zone.as_deref() == Some("red") { "zone-red-row" } else if e.zone.as_deref() == Some("yellow") { "zone-yellow-row" } else { "" },
@@ -243,7 +248,14 @@ fn rankings(gb_groups: &[crate::timeline::GbHourRow], gb_procs: &[crate::timelin
     let groups: String = gb_groups
         .iter()
         .take(12)
-        .map(|g| format!("<tr><td class=\"strong\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>", g.name, gb(g.gb_hours), fmt::bytes(g.peak_mem)))
+        .map(|g| {
+            format!(
+                "<tr><td class=\"strong\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+                g.name,
+                gb(g.gb_hours),
+                fmt::bytes(g.peak_mem)
+            )
+        })
         .collect();
     let procs: String = gb_procs
         .iter()
@@ -261,11 +273,16 @@ fn rankings(gb_groups: &[crate::timeline::GbHourRow], gb_procs: &[crate::timelin
         })
         .collect();
     let table = |rows: String, head: &str| -> String {
-        if rows.is_empty() { return "<p class=\"dim\">Нет данных.</p>".to_string(); }
+        if rows.is_empty() {
+            return "<p class=\"dim\">Нет данных.</p>".to_string();
+        }
         format!("<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
     };
     let g = table(groups, "<th>Группа</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик памяти</th>");
-    let p = table(procs, "<th>pid</th><th>Процесс</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик</th><th>Команда</th>");
+    let p = table(
+        procs,
+        "<th>pid</th><th>Процесс</th><th class=\"num\">ГБ·ч</th><th class=\"num\">Пик</th><th>Команда</th>",
+    );
     format!(
         "<section><h2>Топ групп и процессов по ГБ·ч</h2><p class=\"dim\">ГБ·ч — интеграл памяти по времени: сколько памяти × часов занял объект за период.</p>{g}<p></p>{p}</section>"
     )
@@ -316,7 +333,8 @@ fn kills_since(from: u64) -> Vec<Kill> {
 
 fn kills_section(kills: &[Kill]) -> String {
     if kills.is_empty() {
-        return "<section><h2>Снятия сторожа и rmon</h2><p class=\"dim\">За период ничего не снимали.</p></section>".to_string();
+        return "<section><h2>Снятия сторожа и rmon</h2><p class=\"dim\">За период ничего не снимали.</p></section>"
+            .to_string();
     }
     let mut by_name: HashMap<&str, (usize, u64)> = HashMap::new();
     for k in kills {
@@ -328,7 +346,12 @@ fn kills_section(kills: &[Kill]) -> String {
     names.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(b.1.1.cmp(&a.1.1)));
     let mut agg = String::new();
     for (name, (n, mb)) in names.into_iter().take(10) {
-        agg.push_str(&format!("<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>", esc(name), n, fmt::bytes(mb)));
+        agg.push_str(&format!(
+            "<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            esc(name),
+            n,
+            fmt::bytes(mb)
+        ));
     }
     let mut rows = String::new();
     for k in kills.iter().rev().take(60) {
@@ -403,7 +426,9 @@ fn live_snapshot() -> Option<Live> {
 }
 
 fn now_section(live: &Option<Live>) -> String {
-    let Some(l) = live else { return "<section><h2>Сейчас</h2><p class=\"dim\">Не удалось снять срез.</p></section>".to_string() };
+    let Some(l) = live else {
+        return "<section><h2>Сейчас</h2><p class=\"dim\">Не удалось снять срез.</p></section>".to_string();
+    };
     let m = &l.system;
     let zone = crate::guard::judge_zone(m, &crate::config::global().guard.red).0;
     let zone_pill = match zone {
@@ -427,13 +452,21 @@ fn now_section(live: &Option<Live>) -> String {
         .collect();
     let mut groups = String::new();
     for g in l.groups.iter().take(10) {
-        groups.push_str(&format!("<tr><td class=\"strong\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>", g.name, g.count, fmt::bytes(g.footprint)));
+        groups.push_str(&format!(
+            "<tr><td class=\"strong\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            g.name,
+            g.count,
+            fmt::bytes(g.footprint)
+        ));
     }
     let mut top = String::new();
     for p in &l.top {
         top.push_str(&format!(
             "<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"dim\">{}</td></tr>",
-            p.pid, p.name, fmt::bytes(p.reclaim()), p.app_group
+            p.pid,
+            p.name,
+            fmt::bytes(p.reclaim()),
+            p.app_group
         ));
     }
     format!(
@@ -490,7 +523,10 @@ fn advice(
             items.push(format!("Доступно всего {} % памяти — компьютер на пределе.", m.available_pct));
         }
         if l.disk_total > 0 && l.disk_free < 10 * crate::model::GIB {
-            items.push(format!("На диске данных осталось {} — своп и логи могут упереться в место.", fmt::bytes(l.disk_free)));
+            items.push(format!(
+                "На диске данных осталось {} — своп и логи могут упереться в место.",
+                fmt::bytes(l.disk_free)
+            ));
         }
     }
     if items.is_empty() {
@@ -536,11 +572,7 @@ fn jetsam_since(from: u64) -> Vec<JetsamEvent> {
 fn parse_jetsam(path: &Path) -> Option<JetsamEvent> {
     let text = std::fs::read_to_string(path).ok()?;
     let (header, body) = text.split_once('\n')?;
-    let time = serde_json::from_str::<serde_json::Value>(header.trim())
-        .ok()?
-        .get("timestamp")?
-        .as_str()?
-        .to_string();
+    let time = serde_json::from_str::<serde_json::Value>(header.trim()).ok()?.get("timestamp")?.as_str()?.to_string();
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let largest = v.get("largestProcess").and_then(|x| x.as_str()).unwrap_or("?").to_string();
     let ms = v.get("memoryStatus")?;
@@ -565,10 +597,8 @@ fn parse_jetsam(path: &Path) -> Option<JetsamEvent> {
 // ───────────────────────── журналы за окно ─────────────────────────
 
 fn journal_window(from: u64, limit: usize) -> Vec<crate::journal::JournalEntry> {
-    let mut out: Vec<crate::journal::JournalEntry> = crate::journal::read_recent(limit * 2)
-        .into_iter()
-        .filter(|e| e.ts.is_none_or(|ts| ts >= from))
-        .collect();
+    let mut out: Vec<crate::journal::JournalEntry> =
+        crate::journal::read_recent(limit * 2).into_iter().filter(|e| e.ts.is_none_or(|ts| ts >= from)).collect();
     out.reverse();
     out.truncate(limit);
     out

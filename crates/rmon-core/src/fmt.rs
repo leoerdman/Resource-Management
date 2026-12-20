@@ -56,12 +56,12 @@ pub fn duration_human(seconds: u64) -> String {
     }
 }
 
-/// Длительность эпизода человеку: одиночная запись — «разовый всплеск», иначе окно.
+/// Длительность эпизода человеку: одиночная запись — «разовый всплеск», иначе «длился …».
 pub fn episode_duration(from: u64, to: u64, samples: u64) -> String {
     if samples <= 1 || to <= from {
         "разовый всплеск".to_string()
     } else {
-        duration_human(to.saturating_sub(from))
+        format!("длился {}", duration_human(to.saturating_sub(from)))
     }
 }
 
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn episode_duration_distinguishes_single_record() {
         assert_eq!(episode_duration(100, 100, 1), "разовый всплеск");
-        assert_eq!(episode_duration(100, 160, 2), "1 мин");
+        assert_eq!(episode_duration(100, 160, 2), "длился 1 мин");
         assert_eq!(episode_duration(100, 160, 0), "разовый всплеск", "нет записей — не «0 с»");
     }
 }
