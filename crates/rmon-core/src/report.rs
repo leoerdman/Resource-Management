@@ -32,6 +32,7 @@ pub fn html_report(hours: u32) -> String {
 
     let mut out = String::with_capacity(128 * 1024);
     out.push_str(&head(hours));
+    out.push_str(&header(hours, from, now, report.records));
     out.push_str(&summary(&report, &gb_groups, &jetsam, &kills));
     out.push_str(&chart(&report));
     out.push_str(&episodes(&report));
@@ -41,6 +42,7 @@ pub fn html_report(hours: u32) -> String {
     out.push_str(&jetsam_section(&jetsam));
     out.push_str(&now_section(&live));
     out.push_str(&advice(&report, &gb_groups, &gb_procs, &live));
+    out.push_str(&footer(hours));
     out.push_str("</body></html>\n");
     out
 }
@@ -53,6 +55,23 @@ fn head(hours: u32) -> String {
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <title>rmon — {hours} ч</title><style>{}</style></head><body>",
         CSS
+    )
+}
+
+fn header(hours: u32, from: u64, now: u64, records: u64) -> String {
+    format!(
+        "<header><h1>rmon — что происходило за {hours} ч</h1>\
+<div class=\"sub\">{} → {} · {} записей ленты · сгенерировано {}</div></header>",
+        fmt_ts(from),
+        fmt_ts(now),
+        records,
+        fmt_ts(now),
+    )
+}
+
+fn footer(hours: u32) -> String {
+    format!(
+        "<footer>Сгенерировано rmon по ленте состояния и журналам. Пересобрать: <span class=\"mono\">rmon report --hours {hours}</span>.</footer>"
     )
 }
 
@@ -74,6 +93,7 @@ tbody td{border-bottom:1px solid var(--line)}
 .num{text-align:right}
 .dim{color:var(--dim)}
 .strong{font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
 .pill-red{background:rgba(248,113,113,.15);color:var(--crit)}
 .pill-yellow{background:rgba(251,191,36,.15);color:var(--warn)}
