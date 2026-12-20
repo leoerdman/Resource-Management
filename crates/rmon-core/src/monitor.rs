@@ -116,6 +116,8 @@ pub struct Dashboard {
     pub system: SystemMemory,
     /// Нагрузка, диск и время с загрузки — для шапки в реальном времени.
     pub host: HostStats,
+    /// Сводка неполная: платформа отказала в части данных (частичный снимок вместо ошибки).
+    pub degraded: bool,
     /// График за окно.
     pub history: Vec<HistoryPoint>,
     /// Приложения по убыванию памяти.
@@ -267,10 +269,12 @@ impl Monitor {
         let generation = config::generation();
         let processes = snap.processes.iter().map(|p| self.row(p, generation)).collect();
         let host = self.collector.host_stats();
+        let degraded = self.collector.degraded();
         let dashboard = Dashboard {
             taken_at: snap.taken_at,
             system: snap.system,
             host,
+            degraded,
             history: self.chart.iter().cloned().collect(),
             groups: app_groups(&snap),
             processes,
@@ -758,6 +762,43 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Платформа, отказывающая в списке процессов — как macOS под памятью-давлением.
+    struct NoProcesses;
+
+    impl crate::platform::Platform for NoProcesses {
+        fn system_memory(&self) -> crate::Result<SystemMemory> {
+            Ok(SystemMemory { total: 24 * crate::model::GIB, ..SystemMemory::default() })
+        }
+
+        fn processes(&mut self) -> crate::Result<Vec<crate::platform::ProcessSample>> {
+            Err(Error::Invalid { what: "proc_listallpids", detail: "нет памяти".into() })
+        }
+
+        fn process(&mut self, _pid: i32) -> crate::Result<Option<ProcessInfo>> {
+            Ok(None)
+        }
+
+        fn signal(&mut self, _pid: i32, _signal: crate::platform::Signal) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn alive(&mut self, _pid: i32) -> crate::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn monitor_degrades_instead_of_failing() {
+        let collector = Collector::with_platform(Box::new(NoProcesses));
+        let mut m = Monitor::with_collector(collector, MonitorConfig { analyze_every: 1, ..MonitorConfig::default() });
+        for _ in 0..2 {
+            let t = m.tick().unwrap();
+            assert!(t.dashboard.degraded, "сводка пришла, но с пометкой неполной");
+            assert!(t.dashboard.processes.is_empty());
+            assert!(t.dashboard.system.total > 0, "память прочитана");
+        }
+    }
 
     #[test]
     fn limits_args_by_chars() {

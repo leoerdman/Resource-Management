@@ -23,6 +23,10 @@ system: SystemMemory,
  */
 host: HostStats, 
 /**
+ * Сводка неполная: платформа отказала в части данных (частичный снимок вместо ошибки).
+ */
+degraded: boolean, 
+/**
  * График за окно.
  */
 history: Array<HistoryPoint>, 

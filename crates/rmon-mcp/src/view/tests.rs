@@ -76,6 +76,7 @@ fn dashboard() -> Dashboard {
             disk_total: 500 * GIB,
             ..HostStats::default()
         },
+        degraded: false,
         history: vec![
             point(1_000, 17 * GIB, 8 * GIB, Pressure::Normal),
             point(1_300, 18 * GIB, 9 * GIB, Pressure::Critical),
