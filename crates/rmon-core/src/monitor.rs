@@ -708,9 +708,17 @@ fn start(cfg: MonitorConfig, listener: Arc<Listener>, guard: Option<GuardHandle>
                         if let Some(g) = &worker.guard {
                             g.feed(snapshot.clone());
                         }
-                        let every = config::global().logs.timeline_every_secs;
-                        // При повышенном давлении пишем чаще: не реже раза в 10 с.
-                        let step = if dashboard.system.pressure != Pressure::Normal { every.min(10) } else { every };
+                        let cfg = config::global();
+                        let every = cfg.logs.timeline_every_secs;
+                        // В жёлтой/красной зоне сторожа пишем чаще: не реже раза в 10 с.
+                        // Зона — единый источник истины (`guard::judge_zone`), а не отдельное условие.
+                        let step = if crate::guard::judge_zone(&dashboard.system, &cfg.guard.red).0
+                            != crate::guard::Zone::Green
+                        {
+                            every.min(10)
+                        } else {
+                            every
+                        };
                         if monitor.cfg.timeline
                             && every > 0
                             && dashboard.taken_at.saturating_sub(last_timeline) >= step
