@@ -84,7 +84,8 @@ impl ProcState {
 }
 
 /// Состояние машины помимо памяти и процессов: нагрузка, диск, время с загрузки.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct HostStats {
     /// Средняя нагрузка за 1 минуту.
     pub load1: f32,
@@ -94,12 +95,15 @@ pub struct HostStats {
     pub load15: f32,
     /// Свободно на диске данных, байт.
     #[serde(default)]
+    #[ts(type = "number")]
     pub disk_free: u64,
     /// Всего на диске данных, байт.
     #[serde(default)]
+    #[ts(type = "number")]
     pub disk_total: u64,
     /// Время с загрузки системы, секунды.
     #[serde(default)]
+    #[ts(type = "number")]
     pub uptime_secs: u64,
 }
 

@@ -21,7 +21,7 @@ use crate::error::{Error, Result};
 use crate::guard::runner::{self, GuardEvent, GuardHandle};
 use crate::history::History;
 use crate::kill::{KillOutcome, KillRequest, kill};
-use crate::model::{AppGroup, Pressure, ProcState, ProcessInfo, Snapshot, SystemMemory};
+use crate::model::{AppGroup, HostStats, Pressure, ProcState, ProcessInfo, Snapshot, SystemMemory};
 use crate::policy::{KillPolicy, policy_for};
 
 /// Точка графика.
@@ -114,6 +114,8 @@ pub struct Dashboard {
     pub taken_at: u64,
     /// Память системы.
     pub system: SystemMemory,
+    /// Нагрузка, диск и время с загрузки — для шапки в реальном времени.
+    pub host: HostStats,
     /// График за окно.
     pub history: Vec<HistoryPoint>,
     /// Приложения по убыванию памяти.
@@ -264,9 +266,11 @@ impl Monitor {
         self.refresh_static_info(&snap);
         let generation = config::generation();
         let processes = snap.processes.iter().map(|p| self.row(p, generation)).collect();
+        let host = self.collector.host_stats();
         let dashboard = Dashboard {
             taken_at: snap.taken_at,
             system: snap.system,
+            host,
             history: self.chart.iter().cloned().collect(),
             groups: app_groups(&snap),
             processes,
@@ -331,9 +335,9 @@ impl Monitor {
                 self.cwds.insert(key, cwd);
             }
         }
-        let host = self.collector.host_stats();
+        // Нагрузка и диск — уже в сводке этого тика (`d.host`), повторно не собираем.
         let brief = guard.map(|g| g.brief());
-        crate::timeline::encode_record(d, snap, &top, &self.cwds, host, brief.as_ref())
+        crate::timeline::encode_record(d, snap, &top, &self.cwds, d.host, brief.as_ref())
     }
 
     /// Подробности процесса по итогу шага (для разовых прогонов, например `rmon why`).

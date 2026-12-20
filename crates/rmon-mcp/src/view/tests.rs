@@ -2,7 +2,7 @@
 
 use super::*;
 use rmon_core::analyze::SuspectKind;
-use rmon_core::model::{AppGroup, GIB, MIB, ProcState, SystemMemory};
+use rmon_core::model::{AppGroup, GIB, HostStats, MIB, ProcState, SystemMemory};
 use rmon_core::platform::Signal;
 use serde_json::json;
 
@@ -67,6 +67,14 @@ fn dashboard() -> Dashboard {
             pressure: Pressure::Warning,
             available_pct: 38,
             ..SystemMemory::default()
+        },
+        host: HostStats {
+            load1: 1.5,
+            load5: 2.0,
+            load15: 2.5,
+            disk_free: 100 * GIB,
+            disk_total: 500 * GIB,
+            ..HostStats::default()
         },
         history: vec![
             point(1_000, 17 * GIB, 8 * GIB, Pressure::Normal),
