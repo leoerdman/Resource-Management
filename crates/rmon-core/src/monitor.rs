@@ -262,7 +262,8 @@ impl Monitor {
             self.growth = growth_rates(&self.history);
         }
         self.refresh_static_info(&snap);
-        let processes = snap.processes.iter().map(|p| self.row(p)).collect();
+        let generation = config::generation();
+        let processes = snap.processes.iter().map(|p| self.row(p, generation)).collect();
         let dashboard = Dashboard {
             taken_at: snap.taken_at,
             system: snap.system,
@@ -288,8 +289,7 @@ impl Monitor {
         }
     }
 
-    fn row(&mut self, p: &ProcessInfo) -> ProcessRow {
-        let generation = config::generation();
+    fn row(&mut self, p: &ProcessInfo, generation: u64) -> ProcessRow {
         let key = (p.pid, p.started_at);
         let policy = match self.policies.get(&key) {
             Some((cached_gen, pol)) if *cached_gen == generation => pol.clone(),
