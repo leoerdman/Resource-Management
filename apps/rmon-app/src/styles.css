@@ -167,6 +167,13 @@ button {
   color: var(--dim);
 }
 
+.splash-error {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  text-align: center;
+}
+
 /* ---------- layout ---------- */
 
 .app {

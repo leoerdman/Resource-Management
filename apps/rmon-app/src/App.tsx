@@ -43,23 +43,79 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
   const tablistRef = useRef<HTMLElement>(null);
+  const reconnectRef = useRef<() => void>(() => {});
 
-  // Subscribe to dashboards. Whether the window is on screen is decided by the backend alone (it
-  // pushes only while the window is visible): `document.hidden` stays stale after WebKit restarts
-  // the page's web process, and trusting it here left the window stuck on «Загрузка…».
+  // Подписка на сводку, которая сама лечится. Видимость окна решает только backend (он шлёт
+  // сводки, лишь пока окно видно): `document.hidden` врёт после перезапуска процесса страницы.
+  // Снимок на момент подписки приходит ответом команды, а не по каналу: WebKit может потерять
+  // сообщение канала (скрытое окно, перезапуск страницы), и тогда нумерация JS-канала
+  // застревает навсегда. Watchdog и возврат к окну переподписываются на свежий канал.
   useEffect(() => {
     let alive = true;
     let off: (() => void) | null = null;
-    backend()
-      .then((b) => b.subscribe((d) => alive && setDash(d)))
-      .then((unsub) => {
-        if (alive) off = unsub;
-        else unsub();
-      })
-      .catch((e) => alive && setLoadError(errText(e)));
+    let seq = 0;
+    let connecting = false;
+    let lastConnectAt = 0;
+    let lastDashAt = 0;
+    let gotDash = false;
+
+    const onDash = (d: Dashboard) => {
+      if (!alive) return;
+      lastDashAt = Date.now();
+      gotDash = true;
+      setDash(d);
+      setLoadError(null);
+    };
+
+    const connect = () => {
+      if (connecting) return;
+      connecting = true;
+      const my = ++seq;
+      lastConnectAt = Date.now();
+      backend()
+        .then((b) => b.subscribe(onDash))
+        .then((sub) => {
+          connecting = false;
+          if (!alive || my !== seq) {
+            sub.unsubscribe();
+            return;
+          }
+          off?.();
+          off = sub.unsubscribe;
+          if (sub.initial) onDash(sub.initial);
+        })
+        .catch((e) => {
+          connecting = false;
+          if (alive && my === seq) setLoadError(errText(e));
+        });
+    };
+
+    const resync = () => {
+      if (Date.now() - lastConnectAt >= 1000) connect();
+    };
+    reconnectRef.current = connect;
+
+    connect();
+    // Сводка идёт раз в 2 с, пока окно видно; 7 с тишины — канал повис, переподписываемся.
+    const watchdog = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const silentMs = gotDash ? 7000 : 3000;
+      if (Date.now() - lastDashAt >= silentMs) resync();
+    }, 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") resync();
+    };
+    const onFocus = () => {
+      if (Date.now() - lastDashAt >= 3000) resync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
     return () => {
       alive = false;
       off?.();
+      clearInterval(watchdog);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
@@ -145,7 +201,16 @@ export default function App() {
   if (!dash) {
     return (
       <div className="splash">
-        {loadError ? <span className="error">Не удалось получить данные: {loadError}</span> : "Загрузка…"}
+        {loadError ? (
+          <div className="splash-error">
+            <span className="error">Не удалось получить данные: {loadError}</span>
+            <button className="btn" onClick={() => reconnectRef.current()}>
+              Повторить
+            </button>
+          </div>
+        ) : (
+          "Загрузка…"
+        )}
       </div>
     );
   }

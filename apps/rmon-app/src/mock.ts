@@ -576,12 +576,15 @@ export function createMockBackend(): Backend {
       listeners.add(cb);
       ensureTimer();
       setTimeout(() => listeners.has(cb) && cb(current), 0);
-      return () => {
-        listeners.delete(cb);
-        if (!listeners.size && timer) {
-          clearInterval(timer);
-          timer = null;
-        }
+      return {
+        initial: current,
+        unsubscribe: () => {
+          listeners.delete(cb);
+          if (!listeners.size && timer) {
+            clearInterval(timer);
+            timer = null;
+          }
+        },
       };
     },
     details,

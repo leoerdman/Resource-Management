@@ -292,14 +292,19 @@ fn sync_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
 
 // ------------------------------------------------------------------ команды окна
 
-/// Подписка окна на сводку; сразу отдаёт последнюю.
+/// Подписка окна на сводку: канал заменяется новым, а последняя сводка возвращается прямо
+/// в ответе команды. По каналу слать в момент подписки нельзя: окно может быть скрыто или
+/// процесс страницы только что перезапущен, WebKit теряет такой вызов, а нумерация сообщений
+/// канала (`Channel` в JS) после потери первого навсегда застревает — и окно висит на
+/// «Загрузка…». Ответ команды доходит всегда; следующие сводки приходят по каналу.
 #[tauri::command]
-fn subscribe(state: tauri::State<'_, AppState>, channel: Channel<Arc<Dashboard>>) -> Result<(), String> {
-    if let Some(d) = state.monitor()?.dashboard() {
-        channel.send(d).map_err(|e| e.to_string())?;
-    }
+async fn subscribe(
+    state: tauri::State<'_, AppState>,
+    channel: Channel<Arc<Dashboard>>,
+) -> Result<Option<Arc<Dashboard>>, String> {
+    // Канал меняем до чтения сводки: тик между чтением и сохранением не потеряется.
     *state.channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(channel);
-    Ok(())
+    Ok(state.monitor().ok().and_then(|m| m.dashboard()))
 }
 
 /// Подробности процесса.
@@ -489,9 +494,22 @@ fn open_path(path: &std::path::Path) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn on_web_content_terminated(webview: &tauri::Webview) {
     eprintln!("rmon: процесс страницы окна «{}» завершился — перезагружаю", webview.label());
-    if let Err(e) = webview.reload() {
-        eprintln!("rmon: окно не перезагрузилось: {e}");
+    // Канал умер вместе со страницей: до новой подписки в него не шлём.
+    if let Some(state) = webview.try_state::<AppState>() {
+        *state.channel.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    let webview = webview.clone();
+    // Перезагрузку отправляем в очередь цикла событий, а не зовём внутри обработчика гибели
+    // процесса: WebKit должен успеть поднять новый процесс страницы, иначе вызов теряется.
+    std::thread::spawn(move || {
+        for attempt in 1..=3u64 {
+            std::thread::sleep(Duration::from_millis(attempt * 120));
+            match webview.reload() {
+                Ok(()) => return,
+                Err(e) => eprintln!("rmon: окно не перезагрузилось (попытка {attempt}): {e}"),
+            }
+        }
+    });
 }
 
 /// Точка входа приложения.
@@ -529,11 +547,15 @@ pub fn run() {
                     "guard_note" => show_main(app, Some("guard")),
                     "guard" => {
                         let on = app.state::<AppState>().tray.lock().map(|t| t.guard_on).unwrap_or(false);
-                        toggle_guard(app, Some(!on), None);
+                        // Запись настроек и ожидание сторожа — вне главного потока: окно
+                        // не должно замирать на время `guard.reload()`.
+                        let app = app.clone();
+                        std::thread::spawn(move || toggle_guard(&app, Some(!on), None));
                     }
                     "guard_dry" => {
                         let dry = app.state::<AppState>().tray.lock().map(|t| t.guard_dry).unwrap_or(false);
-                        toggle_guard(app, None, Some(!dry));
+                        let app = app.clone();
+                        std::thread::spawn(move || toggle_guard(&app, None, Some(!dry)));
                     }
                     id if id.starts_with('s') => show_main(app, Some("suspects")),
                     _ => show_main(app, None),

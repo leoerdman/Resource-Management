@@ -16,12 +16,20 @@ export type KillManyResult = { Ok: KillOutcome } | { Err: string };
 /** Tabs the menu-bar icon may ask to open. */
 export type OpenTab = "settings" | "guard" | "suspects";
 
+/** Подписка на сводку: снимок на момент подписки и отписка. */
+export interface Subscription {
+  /** Последняя сводка на момент подписки; `null` — монитор ещё не сделал первый снимок. */
+  initial: Dashboard | null;
+  unsubscribe(): void;
+}
+
 export interface Backend {
   /**
-   * Subscribe to dashboards: the latest one arrives right away, then every 2 s (only while the
-   * window is visible) and right after a kill. Resolves to an unsubscribe function.
+   * Subscribe to dashboards: the latest one comes back in `initial` right away, then every 2 s
+   * (only while the window is visible) and right after a kill over the callback. A new call
+   * replaces the previous subscription on the backend.
    */
-  subscribe(cb: (d: Dashboard) => void): Promise<() => void>;
+  subscribe(cb: (d: Dashboard) => void): Promise<Subscription>;
   details(pid: number, startedAt: number): Promise<ProcessDetails>;
   kill(args: KillArgs): Promise<KillOutcome>;
   readJournal(): Promise<JournalEntry[]>;
@@ -59,9 +67,12 @@ async function tauriBackend(): Promise<Backend> {
         if (live) cb(d);
       };
       // The backend keeps one channel: a new subscribe replaces the old one.
-      await invoke("subscribe", { channel: ch });
-      return () => {
-        live = false;
+      const initial = await invoke<Dashboard | null>("subscribe", { channel: ch });
+      return {
+        initial,
+        unsubscribe: () => {
+          live = false;
+        },
       };
     },
     details: (pid, startedAt) => invoke<ProcessDetails>("process_details", { pid, startedAt }),
@@ -84,7 +95,13 @@ let backendP: Promise<Backend> | null = null;
 /** Real Tauri backend inside the app; a ticking mock in a plain browser (`npm run dev`). */
 export function backend(): Promise<Backend> {
   if (!backendP) {
-    backendP = IS_TAURI ? tauriBackend() : import("./mock").then((m) => m.createMockBackend());
+    const pending = IS_TAURI ? tauriBackend() : import("./mock").then((m) => m.createMockBackend());
+    const guarded: Promise<Backend> = pending.catch((e) => {
+      // Не кэшируем неудачную инициализацию: следующая попытка должна создать backend заново.
+      if (backendP === guarded) backendP = null;
+      throw e;
+    });
+    backendP = guarded;
   }
   return backendP;
 }
