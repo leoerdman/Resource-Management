@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -34,9 +35,10 @@ const MAX_POINTS: u64 = 1000;
 
 // ───────────────────────── запись ─────────────────────────
 
-/// Версия ленты v3: короткие ключи, чтобы 5 суток помещались скромно. Читатель принимает
-/// и длинные ключи v1/v2 (см. `#[serde(alias)]` на `RawRecord`).
-const RECORD_V: u8 = 3;
+/// Версия ленты v4: короткие ключи, чтобы 5 суток помещались скромно. Читатель принимает
+/// и длинные ключи v1/v2 (см. `#[serde(alias)]` на `RawRecord`), и v3 с общим ключом `gr`
+/// у группы и роста процесса (см. `GroupOrGrowth`).
+const RECORD_V: u8 = 4;
 
 #[derive(Serialize)]
 struct GuardOut {
@@ -97,7 +99,7 @@ struct TopOut {
     #[serde(rename = "cm")]
     cmd: String,
     /// Рост памяти между записями ленты, байт (`null` — первое появление).
-    #[serde(rename = "gr", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "gw", skip_serializing_if = "Option::is_none")]
     growth: Option<i64>,
 }
 
@@ -516,26 +518,106 @@ fn default_available() -> u8 {
     100
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 struct RawTop {
-    #[serde(default)]
     pid: i32,
-    #[serde(default, rename = "nm", alias = "name")]
     name: String,
-    #[serde(default, rename = "gr", alias = "group")]
     group: Option<String>,
-    #[serde(default, rename = "pa", alias = "parent")]
     parent: Option<String>,
-    #[serde(default, rename = "st", alias = "started_at")]
     started_at: u64,
-    #[serde(default, rename = "me", alias = "mem")]
     mem: u64,
-    #[serde(default, rename = "cu", alias = "cpu")]
     cpu: f32,
-    #[serde(default, rename = "cw", alias = "cwd")]
     cwd: Option<String>,
-    #[serde(default, rename = "cm", alias = "cmd")]
     cmd: String,
+}
+
+/// Значение ключа `gr` в записях v3: строка — группа процесса, число — рост памяти.
+/// Писатель v3 использовал один ключ для обоих полей; читаем обе части без потерь.
+enum GroupOrGrowth {
+    Group(String),
+    Growth,
+}
+
+impl<'de> Deserialize<'de> for GroupOrGrowth {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct FieldVisitor;
+
+        impl Visitor<'_> for FieldVisitor {
+            type Value = GroupOrGrowth;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("группу (строка) или рост (число)")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+                Ok(GroupOrGrowth::Group(value.to_owned()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> std::result::Result<Self::Value, E> {
+                Ok(GroupOrGrowth::Group(value))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                Ok(GroupOrGrowth::Growth)
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                Ok(GroupOrGrowth::Growth)
+            }
+        }
+
+        deserializer.deserialize_any(FieldVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawTop {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct RawTopVisitor;
+
+        impl<'de> Visitor<'de> for RawTopVisitor {
+            type Value = RawTop;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("объект процесса в строке ленты")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<RawTop, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut top = RawTop::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "pid" => top.pid = map.next_value::<Option<i32>>()?.unwrap_or(0),
+                        "nm" | "name" => top.name = map.next_value::<Option<String>>()?.unwrap_or_default(),
+                        "gr" | "group" => {
+                            if let Some(GroupOrGrowth::Group(group)) = map.next_value::<Option<GroupOrGrowth>>()? {
+                                top.group = Some(group);
+                            }
+                        }
+                        "pa" | "parent" => top.parent = map.next_value()?,
+                        "st" | "started_at" => top.started_at = map.next_value::<Option<u64>>()?.unwrap_or(0),
+                        "me" | "mem" => top.mem = map.next_value::<Option<u64>>()?.unwrap_or(0),
+                        "cu" | "cpu" => top.cpu = map.next_value::<Option<f32>>()?.unwrap_or(0.0),
+                        "cw" | "cwd" => top.cwd = map.next_value()?,
+                        "cm" | "cmd" => top.cmd = map.next_value::<Option<String>>()?.unwrap_or_default(),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(top)
+            }
+        }
+
+        deserializer.deserialize_map(RawTopVisitor)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -1260,5 +1342,67 @@ mod tests {
         let r = report_at(Path::new("/nonexistent/rmon/timeline.jsonl"), 1, 2);
         assert_eq!(r.records, 0);
         assert!(r.points.is_empty() && r.peaks.is_empty());
+    }
+
+    #[test]
+    fn legacy_v3_growth_under_group_key_keeps_record_and_group() {
+        // v3 писал группу и рост одним ключом `gr`: строка — группа, число — рост.
+        // Читатель обязан взять группу и не отбрасывать всю запись.
+        let legacy = r#"{"v":3,"ts":1000,"pr":"warning","av":40,"us":900,"swu":200,"cp":100,"df":5000,"tp":[{"pid":2,"pp":1,"nm":"node","gr":"node","pa":"zsh","st":90,"me":700,"cu":40,"th":8,"cw":"/p","cm":"node tests","gr":-12345}],"gr":[{"nm":"node","me":700,"cn":4}],"gd":{"zo":"yellow"}}"#;
+        let rec: RawRecord = serde_json::from_str(legacy).unwrap();
+        assert_eq!(rec.top[0].group.as_deref(), Some("node"));
+        assert_eq!(rec.top[0].mem, 700);
+        let path = temp_log("v3-growth-collision", &[legacy.to_string()]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.records, 1, "запись v3 с ростом памяти читается");
+        assert_eq!(r.points[0].top_group.as_deref(), Some("node"));
+        assert_eq!(r.processes[0].group, "node");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn encoded_record_uses_unique_keys_and_reads_back() {
+        let proc = ProcessInfo {
+            pid: 2,
+            ppid: 1,
+            name: "node".into(),
+            exe: Some("/usr/bin/node".into()),
+            args: vec!["node".into(), "tests".into()],
+            uid: 501,
+            footprint: Some(700),
+            rss: 600,
+            cpu_pct: 4.0,
+            threads: 8,
+            state: crate::model::ProcState::default(),
+            started_at: 90,
+            app_group: "node".into(),
+        };
+        let snap =
+            Snapshot { taken_at: 1000, system: crate::model::SystemMemory::default(), processes: vec![proc.clone()] };
+        let dash = Dashboard {
+            taken_at: 1000,
+            system: crate::model::SystemMemory::default(),
+            host: HostStats::default(),
+            degraded: false,
+            history: Vec::new(),
+            groups: Vec::new(),
+            processes: Vec::new(),
+            suspects: Vec::new(),
+        };
+        let mut extras = RecordExtras::default();
+        extras.growths.insert((2, 90), 12_345);
+        let line = encode_record(&dash, &snap, &[&proc], &HashMap::new(), HostStats::default(), None, &extras);
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["v"], RECORD_V);
+        let encoded_top = value["tp"][0].as_object().unwrap();
+        assert_eq!(encoded_top["gr"], "node", "группа процесса");
+        assert_eq!(encoded_top["gw"], 12_345, "рост памяти — отдельным ключом");
+        let path = temp_log("encoded-v4", &[line]);
+        let r = report_at(&path, 900, 1300);
+        assert_eq!(r.records, 1, "свежая запись читается отчётом");
+        assert_eq!(r.points[0].top_group.as_deref(), Some("node"));
+        assert_eq!(r.processes[0].group, "node");
+        assert_eq!(r.processes[0].peak_mem, 700);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }
